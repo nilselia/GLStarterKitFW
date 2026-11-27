@@ -1,0 +1,13 @@
+{
+  "id": "bin-001",
+  "type": "waste_bin",
+  "name": "Central Park Bin",
+  "default_latitude": 52.5200,
+  "default_longitude": 13.4050,
+  "topic_template": "smartcity/objects/{id}/location",
+  "broker": {
+    "host": "test.mosquitto.org",
+    "tcp_port": 1883,
+    "ws_url": "wss://test.mosquitto.org:8081"
+  }
+}

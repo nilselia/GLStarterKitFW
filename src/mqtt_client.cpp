@@ -23,7 +23,7 @@ namespace {
 
 constexpr configSTACK_DEPTH_TYPE agent_stack_depth = 768U;
 constexpr UBaseType_t agent_task_priority = ipconfigIP_TASK_PRIORITY - 1U;
-constexpr std::size_t command_pool_size = 4U;
+constexpr std::size_t command_pool_size = 6U;
 constexpr std::uint16_t keep_alive_seconds = 60U;
 constexpr std::uint32_t connack_timeout_ms = 5000U;
 constexpr TickType_t min_retry_delay = pdMS_TO_TICKS(1000U);

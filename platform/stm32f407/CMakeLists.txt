@@ -4,6 +4,7 @@ add_library(stm32f407_platform OBJECT
     src/device_id.cpp
     src/dht11.cpp
     src/ethernet.c
+    src/fill_sensor.cpp
     src/keyboard.cpp
     src/system.cpp
     src/wh1602.cpp
