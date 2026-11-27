@@ -118,30 +118,25 @@ python3 -m unittest discover -s smartcity -p "test_*.py"
 node --test smartcity/map/validator.test.mjs
 ```
 
-## 6. STM32F407 Hardware Expansion (Potentiometer + Green/Red LEDs)
+## 6. STM32F407 Hardware Expansion (Green Board PWM Header: LEDs + SG90 Lid Servo)
 
-The firmware includes a Smart Waste Bin fill-level sensor (`FillSensor`) and MQTT publisher (`FillLevelPublisher`) using a 10 kOhm potentiometer and two LEDs (for example from an Elegoo UNO R3 Starter Kit).
+The firmware includes a Smart Waste Bin controller (`FillSensor` + `FillLevelPublisher`) that uses the green Starter Kit board's full-height **16-channel `PWM` header** (`PCA9685PW` on `I2C1` `0x40`, enabled via `PB7` LOW). Every pin on the `PWM` row has a built-in **220 Ohm** series resistor, so Elegoo LEDs and an SG90 micro servo plug in directly using Female Dupont wires.
 
-### Wiring (STM32F407-DISC1 Headers `P1` / `P2`)
+### Wiring (Green Board 3-Row `PWM` / `+5VO` / `GND` Header)
 
-> **Important:** Power the potentiometer from **`3V`** only—**never `5V`**, because STM32F407 ADC inputs are not 5 V tolerant in analog mode.
+| Elegoo Component | Wire / Leg | Green Board Header Pin |
+|---|---|---|
+| **Green LED** (OK, `< 80%`) | Long leg (`+`) / Short leg (`-`) | `PWM` ch 0 (pin 1) / `GND` (pin 1) |
+| **Red LED** (FULL, `>= 80%`) | Long leg (`+`) / Short leg (`-`) | `PWM` ch 1 (pin 2) / `GND` (pin 2) |
+| **SG90 Micro Servo** (Lid Lock) | Orange (signal) / Red (`5V`) / Brown (`GND`) | `PWM` ch 2 (pin 3) / `+5VO` (pin 3) / `GND` (pin 3) |
 
-| Component | Pin / Leg | STM32F407 Pin | Discovery Header |
-|---|---|---|---|
-| 10 kOhm Potentiometer | Outer pin 1 | `3V` | `P2` pin 5 or 6 |
-| 10 kOhm Potentiometer | Outer pin 2 | `GND` | `P1`/`P2` pin 1 or 2 |
-| 10 kOhm Potentiometer | Middle (wiper) | `PA3` (`ADC1_IN3`) | `P1` pin 13 |
-| Green LED (OK, `< 80%`) | Anode (`+`) via `220 Ohm` resistor | `PB14` | `P1` pin 38 |
-| Red LED (FULL, `>= 80%`) | Anode (`+`) via `220 Ohm` resistor | `PB15` | `P1` pin 39 |
-| Both LEDs | Cathodes (`-`) | `GND` | `P1`/`P2` GND |
+The onboard Discovery red LED (`LD5` on `PD14`) also turns on when the bin is `>= 80%` full.
 
-The onboard red LED (`LD5` on `PD14`) also turns on when the bin is `>= 80%` full.
+### Controls, LCD & MQTT Topic
 
-### Firmware Behavior & MQTT Topic
-
-- Samples `PA3` (`ADC1_IN3`) every `250 ms` (8-sample average) -> `0..100 %`.
-- Updates `PB14` (green) and `PB15` + `PD14` (red) immediately at the `80 %` threshold.
-- Adds a **Bin Fill** screen to the WH1602 LCD (cycle with `SW1` / `SW3`) showing `<percent> OK` or `<percent> FULL`.
-- Publishes whole-percent fill level to `SBC/<Device ID>/fill_level` on change (`>= 2 %`).
+- **`SW5`** increases bin fill level by `+10%`; **`SW4`** decreases it by `-10%` (starts at `20%`).
+- **`SW1` / `SW3`** cycles the WH1602 LCD to the **`Bin Fill %`** screen (`<percent> OK` or `<percent> FULL`).
+- At `>= 80%`: Green LED turns OFF, Red LED + onboard `LD5` turn ON, and the SG90 servo rotates to `90 deg` (lid locked).
+- Publishes whole-percent fill level to `SBC/<Device ID>/fill_level` over MQTT.
 - Enter your board's 24-char hex **Device ID** in the map UI to see the live fill level and color-coded marker (green = OK, red = FULL).
 

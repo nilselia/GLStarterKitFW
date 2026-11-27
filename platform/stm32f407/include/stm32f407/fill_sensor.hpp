@@ -5,6 +5,13 @@
 #include <cstdint>
 #include <optional>
 
+#include "stm32f407/keyboard.hpp"
+
+extern "C" {
+#include "FreeRTOS.h"
+#include "queue.h"
+}
+
 namespace stm32f407 {
 
 class IFillLevelListener {
@@ -16,11 +23,14 @@ protected:
     ~IFillLevelListener() = default;
 };
 
-// Reads a 10 kOhm potentiometer on PA3 (ADC1_IN3) every 250 ms to simulate
-// Smart Waste Bin fill level (0..100 %). Drives status LEDs immediately:
-// - Green LED (PB14): ON when fill < full_threshold_percent
-// - Red LED   (PB15) and onboard red LD5 (PD14): ON when fill >= full_threshold_percent
-class FillSensor {
+// Simulates Smart Waste Bin fill level (0..100 %) using Starter Kit buttons
+// SW4 (-10 %) and SW5 (+10 %), and drives external outputs on the green board's
+// PCA9685 PWM header (I2C1 0x40, PB7 OE#):
+// - PWM ch 0: External Green LED (ON when fill < full_threshold_percent)
+// - PWM ch 1: External Red LED   (ON when fill >= full_threshold_percent)
+// - PWM ch 2: SG90 Micro Servo   (0 deg open when OK, 90 deg locked when FULL)
+// - PD14:     Onboard Discovery Red LED LD5 (mirrors FULL state)
+class FillSensor final : public IButtonListener {
 public:
     explicit FillSensor(std::uint8_t full_threshold_percent = 80U);
 
@@ -34,6 +44,8 @@ public:
     bool add_fill_level_listener(IFillLevelListener& listener, std::uint8_t threshold);
     bool start();
 
+    void on_button_event(const ButtonEvent& event) override;
+
 private:
     static constexpr std::size_t max_listeners = 2U;
 
@@ -46,15 +58,19 @@ private:
     static void task_entry(void* context);
 
     void configure_hardware();
-    std::uint16_t read_adc_raw();
-    std::uint8_t read_fill_percent();
-    void update_status_leds(std::uint8_t fill_percent);
+    bool initialize_pca9685();
+    void set_pwm_channel(std::uint8_t channel, std::uint16_t on_tick, std::uint16_t off_tick);
+    void set_pwm_led(std::uint8_t channel, bool on);
+    void update_outputs(std::uint8_t fill_percent);
     void report(std::uint8_t fill_percent);
     void run();
 
     std::uint8_t full_threshold_percent_;
+    std::uint8_t fill_percent_ = 20U;
     std::array<Subscription, max_listeners> subscriptions_{};
     std::size_t subscription_count_ = 0U;
+    QueueHandle_t button_events_ = nullptr;
+    bool pca9685_ready_ = false;
     bool started_ = false;
 };
 

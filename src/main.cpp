@@ -66,7 +66,8 @@ int main()
     }
 
     if (!leds_controller.start() 
-        || !keyboard.add_listener(leds_controller)){
+        || !keyboard.add_listener(leds_controller)
+        || !keyboard.add_listener(fill_sensor)){
         stm32f407::halt();
     }
     keyboard.start();

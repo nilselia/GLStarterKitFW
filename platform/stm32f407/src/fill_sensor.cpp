@@ -1,10 +1,8 @@
 #include "stm32f407/fill_sensor.hpp"
 
-#include <algorithm>
 #include <cstdlib>
 
 extern "C" {
-#include "FreeRTOS.h"
 #include "task.h"
 }
 
@@ -12,18 +10,37 @@ extern "C" {
 
 namespace {
 
-constexpr configSTACK_DEPTH_TYPE fill_sensor_stack_depth = 256U;
+constexpr configSTACK_DEPTH_TYPE fill_sensor_stack_depth = 384U;
 constexpr UBaseType_t fill_sensor_task_priority = tskIDLE_PRIORITY + 1U;
-constexpr TickType_t poll_period = pdMS_TO_TICKS(250U);
-constexpr std::uint32_t adc_samples_per_reading = 8U;
-constexpr std::uint32_t adc_max_value = 4095U;
-constexpr std::uint32_t adc_channel_pa3 = 3U;
+constexpr UBaseType_t event_queue_length = 8U;
+constexpr std::uint8_t fill_step_percent = 10U;
 
-// External status LEDs (free pins on GL Starter Kit P6 / Discovery P1).
-constexpr std::uint16_t green_led_pin = GPIO_PIN_14; // PB14 (P1 pin 38)
-constexpr std::uint16_t red_led_pin = GPIO_PIN_15;   // PB15 (P1 pin 39)
 // Onboard STM32F407-DISC1 red LED LD5 mirrors the full-bin alert.
 constexpr std::uint16_t onboard_red_led_pin = GPIO_PIN_14; // PD14
+
+// Green Starter Kit PCA9685PW PWM driver on I2C1 (PB6 SCL, PB9 SDA, PB7 OE#).
+constexpr std::uint16_t pca9685_address = 0x40U << 1U;
+constexpr std::uint16_t pca9685_oe_pin = GPIO_PIN_7; // PB7 (active-low)
+constexpr std::uint32_t i2c_timeout_ms = 50U;
+
+constexpr std::uint8_t pca9685_reg_mode1 = 0x00U;
+constexpr std::uint8_t pca9685_reg_mode2 = 0x01U;
+constexpr std::uint8_t pca9685_reg_led0_on_l = 0x06U;
+constexpr std::uint8_t pca9685_reg_prescale = 0xFEU;
+
+// 25 MHz / (4096 * 50 Hz) - 1 = 121 -> 50 Hz (20 ms servo frame).
+constexpr std::uint8_t pca9685_prescale_50hz = 121U;
+
+// PCA9685 header channels on P2/P3/P4 (1-based silkscreen pins 1, 2, 3).
+constexpr std::uint8_t pwm_channel_green_led = 0U;
+constexpr std::uint8_t pwm_channel_red_led = 1U;
+constexpr std::uint8_t pwm_channel_lid_servo = 2U;
+
+// SG90 pulse widths at 50 Hz (4096 ticks = 20 ms -> ~205 ticks/ms).
+constexpr std::uint16_t servo_open_ticks = 205U;   // ~1.0 ms (0 deg, lid open)
+constexpr std::uint16_t servo_closed_ticks = 310U; // ~1.5 ms (90 deg, lid locked)
+
+I2C_HandleTypeDef i2c1_handle{};
 
 } // namespace
 
@@ -52,7 +69,11 @@ bool FillSensor::start()
 {
     configASSERT(!started_);
 
-    configure_hardware();
+    button_events_ = xQueueCreate(event_queue_length, sizeof(ButtonEvent));
+    if (button_events_ == nullptr) {
+        return false;
+    }
+
     if (xTaskCreate(task_entry,
                     "fill_sensor",
                     fill_sensor_stack_depth,
@@ -66,6 +87,16 @@ bool FillSensor::start()
     return true;
 }
 
+void FillSensor::on_button_event(const ButtonEvent& event)
+{
+    if (event.type != ButtonEventType::PRESSED) {
+        return;
+    }
+    if (event.button == Button::SW4 || event.button == Button::SW5) {
+        (void)xQueueSend(button_events_, &event, 0U);
+    }
+}
+
 void FillSensor::task_entry(void* context)
 {
     static_cast<FillSensor*>(context)->run();
@@ -73,71 +104,112 @@ void FillSensor::task_entry(void* context)
 
 void FillSensor::configure_hardware()
 {
-    // PA3 -> Analog input (ADC1_IN3) for 3.3 V potentiometer wiper.
-    __HAL_RCC_GPIOA_CLK_ENABLE();
-    GPIO_InitTypeDef adc_gpio{};
-    adc_gpio.Pin = GPIO_PIN_3;
-    adc_gpio.Mode = GPIO_MODE_ANALOG;
-    adc_gpio.Pull = GPIO_NOPULL;
-    HAL_GPIO_Init(GPIOA, &adc_gpio);
-
-    // PB14 (external green LED) and PB15 (external red LED).
-    __HAL_RCC_GPIOB_CLK_ENABLE();
-    GPIO_InitTypeDef ext_led_gpio{};
-    ext_led_gpio.Pin = green_led_pin | red_led_pin;
-    ext_led_gpio.Mode = GPIO_MODE_OUTPUT_PP;
-    ext_led_gpio.Pull = GPIO_NOPULL;
-    ext_led_gpio.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(GPIOB, &ext_led_gpio);
-    HAL_GPIO_WritePin(GPIOB, green_led_pin | red_led_pin, GPIO_PIN_RESET);
-
-    // PD14 (onboard Discovery red LED LD5).
+    // PD14: onboard Discovery red LED LD5.
     __HAL_RCC_GPIOD_CLK_ENABLE();
-    GPIO_InitTypeDef onboard_led_gpio{};
-    onboard_led_gpio.Pin = onboard_red_led_pin;
-    onboard_led_gpio.Mode = GPIO_MODE_OUTPUT_PP;
-    onboard_led_gpio.Pull = GPIO_NOPULL;
-    onboard_led_gpio.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(GPIOD, &onboard_led_gpio);
+    GPIO_InitTypeDef onboard_led{};
+    onboard_led.Pin = onboard_red_led_pin;
+    onboard_led.Mode = GPIO_MODE_OUTPUT_PP;
+    onboard_led.Pull = GPIO_NOPULL;
+    onboard_led.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOD, &onboard_led);
     HAL_GPIO_WritePin(GPIOD, onboard_red_led_pin, GPIO_PIN_RESET);
 
-    // Enable ADC1: PCLK2 (84 MHz) / 4 = 21 MHz, 12-bit, single conversion on CH3,
-    // 480-cycle sample time for clean readings from a 10 kOhm potentiometer.
-    __HAL_RCC_ADC1_CLK_ENABLE();
-    ADC123_COMMON->CCR = (ADC123_COMMON->CCR & ~ADC_CCR_ADCPRE_Msk) | ADC_CCR_ADCPRE_0;
-    ADC1->CR1 = 0U;
-    ADC1->CR2 = ADC_CR2_ADON;
-    ADC1->SMPR2 = (ADC1->SMPR2 & ~ADC_SMPR2_SMP3_Msk) | (7U << ADC_SMPR2_SMP3_Pos);
-    ADC1->SQR1 = 0U;
-    ADC1->SQR3 = adc_channel_pa3;
+    // PB7: PCA9685 OE# (active-low -> drive LOW to enable PWM outputs).
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    GPIO_InitTypeDef oe_gpio{};
+    oe_gpio.Pin = pca9685_oe_pin;
+    oe_gpio.Mode = GPIO_MODE_OUTPUT_PP;
+    oe_gpio.Pull = GPIO_NOPULL;
+    oe_gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &oe_gpio);
+    HAL_GPIO_WritePin(GPIOB, pca9685_oe_pin, GPIO_PIN_RESET);
+
+    // PB6 (I2C1_SCL) and PB9 (I2C1_SDA) for PCA9685PW.
+    GPIO_InitTypeDef i2c_gpio{};
+    i2c_gpio.Pin = GPIO_PIN_6 | GPIO_PIN_9;
+    i2c_gpio.Mode = GPIO_MODE_AF_OD;
+    i2c_gpio.Pull = GPIO_PULLUP;
+    i2c_gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    i2c_gpio.Alternate = GPIO_AF4_I2C1;
+    HAL_GPIO_Init(GPIOB, &i2c_gpio);
+
+    __HAL_RCC_I2C1_CLK_ENABLE();
+    i2c1_handle.Instance = I2C1;
+    i2c1_handle.Init.ClockSpeed = 100000U;
+    i2c1_handle.Init.DutyCycle = I2C_DUTYCYCLE_2;
+    i2c1_handle.Init.OwnAddress1 = 0U;
+    i2c1_handle.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+    i2c1_handle.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+    i2c1_handle.Init.OwnAddress2 = 0U;
+    i2c1_handle.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+    i2c1_handle.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+    pca9685_ready_ = (HAL_I2C_Init(&i2c1_handle) == HAL_OK) && initialize_pca9685();
 }
 
-std::uint16_t FillSensor::read_adc_raw()
+bool FillSensor::initialize_pca9685()
 {
-    ADC1->SR = 0U;
-    ADC1->CR2 |= ADC_CR2_SWSTART;
-    while ((ADC1->SR & ADC_SR_EOC) == 0U) {
+    auto write_reg = [](std::uint8_t reg, std::uint8_t value) -> bool {
+        return HAL_I2C_Mem_Write(&i2c1_handle,
+                                 pca9685_address,
+                                 reg,
+                                 I2C_MEMADD_SIZE_8BIT,
+                                 &value,
+                                 1U,
+                                 i2c_timeout_ms) == HAL_OK;
+    };
+
+    // Enter sleep to program the 50 Hz prescaler, then wake with auto-increment enabled.
+    if (!write_reg(pca9685_reg_mode1, 0x10U) ||
+        !write_reg(pca9685_reg_prescale, pca9685_prescale_50hz) ||
+        !write_reg(pca9685_reg_mode1, 0x20U)) {
+        return false;
     }
-    return static_cast<std::uint16_t>(ADC1->DR & 0x0FFFU);
+
+    vTaskDelay(pdMS_TO_TICKS(2U));
+
+    return write_reg(pca9685_reg_mode1, 0xA0U) && write_reg(pca9685_reg_mode2, 0x04U);
 }
 
-std::uint8_t FillSensor::read_fill_percent()
+void FillSensor::set_pwm_channel(std::uint8_t channel,
+                                 std::uint16_t on_tick,
+                                 std::uint16_t off_tick)
 {
-    std::uint32_t sum = 0U;
-    for (std::uint32_t sample = 0U; sample < adc_samples_per_reading; ++sample) {
-        sum += read_adc_raw();
+    if (!pca9685_ready_) {
+        return;
     }
-    const std::uint32_t average = sum / adc_samples_per_reading;
-    const std::uint32_t percent = (average * 100U + (adc_max_value / 2U)) / adc_max_value;
-    return static_cast<std::uint8_t>(std::min<std::uint32_t>(percent, 100U));
+
+    std::uint8_t data[4]{
+        static_cast<std::uint8_t>(on_tick & 0xFFU),
+        static_cast<std::uint8_t>((on_tick >> 8U) & 0x1FU),
+        static_cast<std::uint8_t>(off_tick & 0xFFU),
+        static_cast<std::uint8_t>((off_tick >> 8U) & 0x1FU),
+    };
+    const auto reg = static_cast<std::uint8_t>(pca9685_reg_led0_on_l + (4U * channel));
+    (void)HAL_I2C_Mem_Write(&i2c1_handle,
+                            pca9685_address,
+                            reg,
+                            I2C_MEMADD_SIZE_8BIT,
+                            data,
+                            sizeof(data),
+                            i2c_timeout_ms);
 }
 
-void FillSensor::update_status_leds(std::uint8_t fill_percent)
+void FillSensor::set_pwm_led(std::uint8_t channel, bool on)
+{
+    if (on) {
+        set_pwm_channel(channel, 0x1000U, 0U); // Full ON
+    } else {
+        set_pwm_channel(channel, 0U, 0x1000U); // Full OFF
+    }
+}
+
+void FillSensor::update_outputs(std::uint8_t fill_percent)
 {
     const bool full = fill_percent >= full_threshold_percent_;
-    HAL_GPIO_WritePin(GPIOB, green_led_pin, full ? GPIO_PIN_RESET : GPIO_PIN_SET);
-    HAL_GPIO_WritePin(GPIOB, red_led_pin, full ? GPIO_PIN_SET : GPIO_PIN_RESET);
     HAL_GPIO_WritePin(GPIOD, onboard_red_led_pin, full ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    set_pwm_led(pwm_channel_green_led, !full);
+    set_pwm_led(pwm_channel_red_led, full);
+    set_pwm_channel(pwm_channel_lid_servo, 0U, full ? servo_closed_ticks : servo_open_ticks);
 }
 
 void FillSensor::report(std::uint8_t fill_percent)
@@ -155,11 +227,25 @@ void FillSensor::report(std::uint8_t fill_percent)
 
 void FillSensor::run()
 {
+    configure_hardware();
+    update_outputs(fill_percent_);
+    report(fill_percent_);
+
+    ButtonEvent event{};
     for (;;) {
-        const std::uint8_t fill_percent = read_fill_percent();
-        update_status_leds(fill_percent);
-        report(fill_percent);
-        vTaskDelay(poll_period);
+        if (xQueueReceive(button_events_, &event, portMAX_DELAY) == pdPASS) {
+            if (event.button == Button::SW5) {
+                fill_percent_ = (fill_percent_ + fill_step_percent <= 100U)
+                                    ? static_cast<std::uint8_t>(fill_percent_ + fill_step_percent)
+                                    : 100U;
+            } else if (event.button == Button::SW4) {
+                fill_percent_ = (fill_percent_ >= fill_step_percent)
+                                    ? static_cast<std::uint8_t>(fill_percent_ - fill_step_percent)
+                                    : 0U;
+            }
+            update_outputs(fill_percent_);
+            report(fill_percent_);
+        }
     }
 }
 
