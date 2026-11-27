@@ -10,7 +10,7 @@ Default object (stored in `object_spec.json`):
 |---|---|
 | `id` | `bin-001` |
 | `type` | `waste_bin` |
-| `name` | `Central Park Bin` |
+| `name` | `Chalmers Trash Can` |
 
 ### Topic
 
@@ -23,7 +23,7 @@ Default topic: `smartcity/objects/bin-001/location`
 ### Payload (JSON)
 
 ```json
-{"id":"bin-001","type":"waste_bin","name":"Central Park Bin","latitude":52.5200,"longitude":13.4050}
+{"id":"bin-001","type":"waste_bin","name":"Chalmers Trash Can","latitude":57.68947,"longitude":11.97393}
 ```
 
 Required fields:

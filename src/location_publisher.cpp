@@ -13,9 +13,9 @@ constexpr TickType_t retry_period = pdMS_TO_TICKS(1000U);
 constexpr TickType_t refresh_period = pdMS_TO_TICKS(10000U);
 
 constexpr const char* location_topic = "smartcity/objects/bin-001/location";
-// Simulated GPS location (Gothenburg / Chalmers) matching the Smart City spec.
+// Simulated GPS location (actual OSM waste bin at Chalmers) matching the Smart City spec.
 constexpr const char* location_payload =
-    R"({"id":"bin-001","type":"waste_bin","name":"Central Park Bin","latitude":57.6897,"longitude":11.9742})";
+    R"({"id":"bin-001","type":"waste_bin","name":"Chalmers Trash Can","latitude":57.68947,"longitude":11.97393})";
 
 } // namespace
 
