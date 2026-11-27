@@ -36,11 +36,17 @@
   let client = null;
   let marker = null;
   let currentObject = null;
+  let popupPinned = false;
+  let wasPinnedBeforeClick = false;
+  let lastMarkerColor = null;
   const telemetry = { fillLevel: null, temperature: null, humidity: null, led: null };
 
+  function markerColor(fillLevel) {
+    return fillLevel === null ? "#2563eb" : fillLevel >= BIN_FULL_THRESHOLD ? "#dc2626" : "#16a34a";
+  }
+
   function makeMarkerIcon(fillLevel) {
-    const color =
-      fillLevel === null ? "#2563eb" : fillLevel >= BIN_FULL_THRESHOLD ? "#dc2626" : "#16a34a";
+    const color = markerColor(fillLevel);
     return L.divIcon({
       className: "",
       html: `<div style="width:20px;height:20px;border-radius:50%;background:${color};border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45);"></div>`,
@@ -102,8 +108,12 @@
     if (telemetry.led !== null) {
       lines.push(`Green LED: ${telemetry.led === "1" ? "ON" : "OFF"}`);
     }
-    marker.setIcon(makeMarkerIcon(telemetry.fillLevel));
-    marker.bindPopup(lines.join("<br>")).openPopup();
+    const color = markerColor(telemetry.fillLevel);
+    if (color !== lastMarkerColor) {
+      marker.setIcon(makeMarkerIcon(telemetry.fillLevel));
+      lastMarkerColor = color;
+    }
+    marker.setPopupContent(lines.join("<br>"));
   }
 
   function handleLocationMessage(rawPayload) {
@@ -122,7 +132,48 @@
 
     const coords = [obj.latitude, obj.longitude];
     if (!marker) {
+      popupPinned = false;
+      wasPinnedBeforeClick = false;
+      lastMarkerColor = markerColor(telemetry.fillLevel);
       marker = L.marker(coords, { icon: makeMarkerIcon(telemetry.fillLevel) }).addTo(map);
+      marker.bindPopup("", { autoPan: false });
+      marker.off("click");
+
+      marker.on("mouseover", () => {
+        if (!marker.isPopupOpen()) {
+          marker.openPopup();
+        }
+      });
+
+      marker.on("mouseout", () => {
+        if (!popupPinned) {
+          marker.closePopup();
+        }
+      });
+
+      marker.on("preclick", () => {
+        wasPinnedBeforeClick = popupPinned;
+      });
+
+      marker.on("click", () => {
+        if (wasPinnedBeforeClick) {
+          popupPinned = false;
+          if (marker.isPopupOpen()) {
+            marker.closePopup();
+          }
+        } else {
+          popupPinned = true;
+          if (!marker.isPopupOpen()) {
+            marker.openPopup();
+          }
+        }
+        wasPinnedBeforeClick = false;
+      });
+
+      marker.on("popupclose", () => {
+        popupPinned = false;
+      });
+
       map.setView(coords, 15);
     } else {
       marker.setLatLng(coords);
@@ -171,6 +222,9 @@
       marker = null;
     }
     currentObject = null;
+    popupPinned = false;
+    wasPinnedBeforeClick = false;
+    lastMarkerColor = null;
     telemetry.fillLevel = null;
     telemetry.temperature = null;
     telemetry.humidity = null;
