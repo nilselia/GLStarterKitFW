@@ -16,6 +16,7 @@ extern "C" {
 #include "fill_level_publisher.hpp"
 #include "humidity_publisher.hpp"
 #include "leds_controller.hpp"
+#include "location_publisher.hpp"
 #include "mqtt_client.hpp"
 #include "mqtt_client_id.hpp"
 #include "settings.hpp"
@@ -35,6 +36,7 @@ network::MqttClient mqtt_client{Settings::mqtt_broker, mqtt_client_id.data()};
 network::TemperaturePublisher temperature_publisher{mqtt_client, device_id};
 network::HumidityPublisher humidity_publisher{mqtt_client, device_id};
 network::FillLevelPublisher fill_level_publisher{mqtt_client, device_id};
+network::LocationPublisher location_publisher{mqtt_client};
 LedsController leds_controller{mqtt_client, device_id};
 
 stm32f407::Dht11 climate_sensor;
@@ -84,7 +86,8 @@ int main()
         || !ethernet.add_link_state_client(mqtt_client)
         || !temperature_publisher.start()
         || !humidity_publisher.start()
-        || !fill_level_publisher.start()) {
+        || !fill_level_publisher.start()
+        || !location_publisher.start()) {
         stm32f407::halt();
     }
 

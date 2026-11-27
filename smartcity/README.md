@@ -138,5 +138,6 @@ The onboard Discovery red LED (`LD5` on `PD14`) also turns on when the bin is `>
 - **`SW1` / `SW3`** cycles the WH1602 LCD to the **`Bin Fill %`** screen (`<percent> OK` or `<percent> FULL`).
 - At `>= 80%`: Green LED turns OFF, Red LED + onboard `LD5` turn ON, and the SG90 servo rotates to `90 deg` (lid locked).
 - Publishes whole-percent fill level to `SBC/<Device ID>/fill_level` over MQTT.
+- Automatically publishes its own simulated GPS location to `smartcity/objects/bin-001/location` every 10 seconds (`LocationPublisher`), so the marker appears on OpenStreetMap without running a separate Python script (you can still use `gps_publisher.py` to test moving the bin or invalid payloads).
 - Enter your board's 24-char hex **Device ID** in the map UI to see the live fill level and color-coded marker (green = OK, red = FULL).
 
