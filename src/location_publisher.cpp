@@ -1,3 +1,4 @@
+//This file is just to simulate a GPS location for the bin. For a real GPS location, a GPS module would be needed and the code would need to be modified to read from it.
 #include "location_publisher.hpp"
 
 extern "C" {
