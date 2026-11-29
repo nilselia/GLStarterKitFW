@@ -20,6 +20,7 @@
   const telTemp = document.getElementById("tel-temp");
   const telHum = document.getElementById("tel-hum");
   const telLed = document.getElementById("tel-led");
+  const emptyBinBtn = document.getElementById("empty-bin-btn");
   const messageLog = document.getElementById("message-log");
 
   const BIN_FULL_THRESHOLD = 80;
@@ -36,6 +37,7 @@
   let client = null;
   let marker = null;
   let currentObject = null;
+  let currentCommandTopic = null;
   let popupPinned = false;
   let wasPinnedBeforeClick = false;
   let lastMarkerColor = null;
@@ -254,6 +256,8 @@
     const deviceId = deviceIdInput.value.trim();
     const locationTopic = `smartcity/objects/${objectId}/location`;
     const objectFillTopic = `smartcity/objects/${objectId}/fill_level`;
+    currentCommandTopic = `smartcity/objects/${objectId}/command`;
+    emptyBinBtn.disabled = true;
 
     resetState(locationTopic);
     setBanner("waiting", `Connecting to ${brokerUrl}...`);
@@ -265,6 +269,7 @@
     });
 
     client.on("connect", () => {
+      emptyBinBtn.disabled = false;
       const topics = [locationTopic, objectFillTopic];
       if (deviceId) {
         topics.push(
@@ -303,9 +308,25 @@
     });
 
     client.on("offline", () => {
+      emptyBinBtn.disabled = true;
       setBanner("waiting", "MQTT broker offline. Reconnecting...");
     });
   }
+
+  emptyBinBtn.addEventListener("click", () => {
+    if (!client || !client.connected || !currentCommandTopic) {
+      return;
+    }
+    const payload = JSON.stringify({ action: "empty" });
+    client.publish(currentCommandTopic, payload, { qos: 0 }, (err) => {
+      if (err) {
+        setBanner("error", `Failed to send command: ${err.message}`);
+        appendLog(`CMD ERROR: ${err.message}`, true);
+        return;
+      }
+      appendLog(`CMD -> ${currentCommandTopic}: ${payload}`, false);
+    });
+  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();

@@ -166,6 +166,28 @@ body {
   color: #991b1b;
 }
 
+.action-btn {
+  width: 100%;
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border: none;
+  border-radius: 6px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.action-btn:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.action-btn:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}
+
 .log {
   list-style: none;
   padding: 0;

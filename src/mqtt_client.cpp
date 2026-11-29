@@ -23,7 +23,7 @@ namespace {
 
 constexpr configSTACK_DEPTH_TYPE agent_stack_depth = 768U;
 constexpr UBaseType_t agent_task_priority = ipconfigIP_TASK_PRIORITY - 1U;
-constexpr std::size_t command_pool_size = 6U;
+constexpr std::size_t command_pool_size = 8U;
 constexpr std::uint16_t keep_alive_seconds = 60U;
 constexpr std::uint32_t connack_timeout_ms = 5000U;
 constexpr TickType_t min_retry_delay = pdMS_TO_TICKS(1000U);
@@ -66,10 +66,6 @@ std::uint32_t current_time_ms()
     return xTaskGetTickCount() * portTICK_PERIOD_MS;
 }
 
-void ignore_incoming_publish(MQTTAgentContext_t*, std::uint16_t, MQTTPublishInfo_t*)
-{
-}
-
 void notify_command_complete(MQTTAgentCommandContext_t* context,
                              MQTTAgentReturnInfo_t* result)
 {
@@ -97,6 +93,20 @@ bool MqttClient::add_broker_connection_listener(IBrokerConnectionListener& liste
 
     listeners_[listener_count_] = &listener;
     ++listener_count_;
+    return true;
+}
+
+bool MqttClient::subscribe(const char* topic, IMqttMessageListener& listener)
+{
+    configASSERT(!started_);
+    configASSERT(topic != nullptr);
+
+    if (subscription_count_ == subscriptions_.size()) {
+        return false;
+    }
+
+    subscriptions_[subscription_count_] = Subscription{topic, &listener};
+    ++subscription_count_;
     return true;
 }
 
@@ -130,8 +140,8 @@ bool MqttClient::start()
                        &buffer,
                        &transport,
                        current_time_ms,
-                       ignore_incoming_publish,
-                       nullptr,
+                       incoming_publish_callback,
+                       this,
                        nullptr,
                        0U) != MQTTSuccess) {
         return false;
@@ -192,6 +202,17 @@ void MqttClient::task_entry(void* context)
     static_cast<MqttClient*>(context)->run();
 }
 
+void MqttClient::incoming_publish_callback(MQTTAgentContext_t* agent,
+                                           std::uint16_t,
+                                           MQTTPublishInfo_t* publish_info)
+{
+    if (agent == nullptr || agent->pIncomingCallbackContext == nullptr || publish_info == nullptr) {
+        return;
+    }
+    static_cast<MqttClient*>(agent->pIncomingCallbackContext)
+        ->handle_incoming_publish(*publish_info);
+}
+
 void MqttClient::run()
 {
     TickType_t retry_delay = min_retry_delay;
@@ -203,6 +224,7 @@ void MqttClient::run()
             retry_delay = min_retry_delay;
             // Drop publishes queued before this connection existed.
             (void)MQTTAgent_CancelAll(&agent_);
+            enqueue_subscriptions();
             set_connected(true);
             // Returns once the connection fails.
             (void)MQTTAgent_CommandLoop(&agent_);
@@ -215,6 +237,45 @@ void MqttClient::run()
         // A link that comes back up ends the wait early.
         xEventGroupWaitBits(link_events_, link_came_up_bit, pdTRUE, pdTRUE, retry_delay);
         retry_delay = std::min<TickType_t>(retry_delay * 2U, max_retry_delay);
+    }
+}
+
+void MqttClient::enqueue_subscriptions()
+{
+    if (subscription_count_ == 0U) {
+        return;
+    }
+
+    for (std::size_t index = 0U; index < subscription_count_; ++index) {
+        subscribe_infos_[index] = MQTTSubscribeInfo_t{};
+        subscribe_infos_[index].qos = MQTTQoS0;
+        subscribe_infos_[index].pTopicFilter = subscriptions_[index].topic;
+        subscribe_infos_[index].topicFilterLength = std::strlen(subscriptions_[index].topic);
+    }
+
+    subscribe_args_.pSubscribeInfo = subscribe_infos_.data();
+    subscribe_args_.numSubscriptions = subscription_count_;
+    const MQTTAgentCommandInfo_t command{nullptr, nullptr, 0U};
+    (void)MQTTAgent_Subscribe(&agent_, &subscribe_args_, &command);
+}
+
+void MqttClient::handle_incoming_publish(const MQTTPublishInfo_t& publish_info)
+{
+    if (publish_info.pTopicName == nullptr) {
+        return;
+    }
+
+    const char* payload = static_cast<const char*>(publish_info.pPayload);
+    for (std::size_t index = 0U; index < subscription_count_; ++index) {
+        const Subscription& sub = subscriptions_[index];
+        const std::size_t sub_length = std::strlen(sub.topic);
+        if (publish_info.topicNameLength == sub_length &&
+            std::memcmp(publish_info.pTopicName, sub.topic, sub_length) == 0) {
+            sub.listener->on_mqtt_message(publish_info.pTopicName,
+                                          publish_info.topicNameLength,
+                                          payload != nullptr ? payload : "",
+                                          payload != nullptr ? publish_info.payloadLength : 0U);
+        }
     }
 }
 

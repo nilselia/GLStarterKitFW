@@ -45,9 +45,17 @@ public:
     bool start();
 
     void on_button_event(const ButtonEvent& event) override;
+    // Resets fill level to 0 % and unlocks the lid (safe to call from any task).
+    void empty();
 
 private:
     static constexpr std::size_t max_listeners = 2U;
+
+    enum class Command : std::uint8_t {
+        INCREASE,
+        DECREASE,
+        EMPTY,
+    };
 
     struct Subscription {
         IFillLevelListener* listener;
@@ -69,7 +77,7 @@ private:
     std::uint8_t fill_percent_ = 20U;
     std::array<Subscription, max_listeners> subscriptions_{};
     std::size_t subscription_count_ = 0U;
-    QueueHandle_t button_events_ = nullptr;
+    QueueHandle_t commands_ = nullptr;
     bool pca9685_ready_ = false;
     bool started_ = false;
 };

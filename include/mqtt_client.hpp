@@ -28,6 +28,17 @@ protected:
     ~IBrokerConnectionListener() = default;
 };
 
+class IMqttMessageListener {
+public:
+    virtual void on_mqtt_message(const char* topic,
+                                 std::size_t topic_length,
+                                 const char* payload,
+                                 std::size_t payload_length) = 0;
+
+protected:
+    ~IMqttMessageListener() = default;
+};
+
 // Owns the broker connection and runs the coreMQTT agent task that serves it.
 class MqttClient final : public ILinkStateClient {
 public:
@@ -41,6 +52,9 @@ public:
     // Listeners must be added before start() and run in the agent task.
     // Returns false when two are already added.
     bool add_broker_connection_listener(IBrokerConnectionListener& listener);
+    // Subscriptions must be added before start(); topic string must remain valid.
+    // Callbacks run in the agent task and must not block.
+    bool subscribe(const char* topic, IMqttMessageListener& listener);
     bool start();
     void on_link_state_changed(LinkState state) override;
 
@@ -50,23 +64,38 @@ public:
 
 private:
     static constexpr std::size_t max_listeners = 2U;
+    static constexpr std::size_t max_subscriptions = 2U;
+
+    struct Subscription {
+        const char* topic;
+        IMqttMessageListener* listener;
+    };
 
     static void task_entry(void* context);
+    static void incoming_publish_callback(MQTTAgentContext_t* agent,
+                                          std::uint16_t packet_id,
+                                          MQTTPublishInfo_t* publish_info);
 
     void run();
     bool connect_to_broker();
+    void enqueue_subscriptions();
+    void handle_incoming_publish(const MQTTPublishInfo_t& publish_info);
     void set_connected(bool connected);
 
     MqttBroker broker_;
     const char* client_id_;
     NetworkContext network_{};
     MQTTAgentContext_t agent_{};
-    std::array<std::uint8_t, 256> network_buffer_{};
+    std::array<std::uint8_t, 512> network_buffer_{};
     EventGroupHandle_t link_events_ = nullptr;
     std::atomic<bool> link_up_{false};
     std::atomic<bool> connected_{false};
     std::array<IBrokerConnectionListener*, max_listeners> listeners_{};
     std::size_t listener_count_ = 0U;
+    std::array<Subscription, max_subscriptions> subscriptions_{};
+    std::array<MQTTSubscribeInfo_t, max_subscriptions> subscribe_infos_{};
+    MQTTAgentSubscribeArgs_t subscribe_args_{};
+    std::size_t subscription_count_ = 0U;
     bool started_ = false;
 };
 

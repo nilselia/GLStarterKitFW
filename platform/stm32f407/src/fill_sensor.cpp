@@ -69,8 +69,8 @@ bool FillSensor::start()
 {
     configASSERT(!started_);
 
-    button_events_ = xQueueCreate(event_queue_length, sizeof(ButtonEvent));
-    if (button_events_ == nullptr) {
+    commands_ = xQueueCreate(event_queue_length, sizeof(Command));
+    if (commands_ == nullptr) {
         return false;
     }
 
@@ -92,9 +92,22 @@ void FillSensor::on_button_event(const ButtonEvent& event)
     if (event.type != ButtonEventType::PRESSED) {
         return;
     }
-    if (event.button == Button::SW4 || event.button == Button::SW5) {
-        (void)xQueueSend(button_events_, &event, 0U);
+    if (event.button == Button::SW5) {
+        const Command command = Command::INCREASE;
+        (void)xQueueSend(commands_, &command, 0U);
+    } else if (event.button == Button::SW4) {
+        const Command command = Command::DECREASE;
+        (void)xQueueSend(commands_, &command, 0U);
     }
+}
+
+void FillSensor::empty()
+{
+    if (!started_ || commands_ == nullptr) {
+        return;
+    }
+    const Command command = Command::EMPTY;
+    (void)xQueueSend(commands_, &command, 0U);
 }
 
 void FillSensor::task_entry(void* context)
@@ -231,17 +244,19 @@ void FillSensor::run()
     update_outputs(fill_percent_);
     report(fill_percent_);
 
-    ButtonEvent event{};
+    Command command{};
     for (;;) {
-        if (xQueueReceive(button_events_, &event, portMAX_DELAY) == pdPASS) {
-            if (event.button == Button::SW5) {
+        if (xQueueReceive(commands_, &command, portMAX_DELAY) == pdPASS) {
+            if (command == Command::INCREASE) {
                 fill_percent_ = (fill_percent_ + fill_step_percent <= 100U)
                                     ? static_cast<std::uint8_t>(fill_percent_ + fill_step_percent)
                                     : 100U;
-            } else if (event.button == Button::SW4) {
+            } else if (command == Command::DECREASE) {
                 fill_percent_ = (fill_percent_ >= fill_step_percent)
                                     ? static_cast<std::uint8_t>(fill_percent_ - fill_step_percent)
                                     : 0U;
+            } else if (command == Command::EMPTY) {
+                fill_percent_ = 0U;
             }
             update_outputs(fill_percent_);
             report(fill_percent_);
