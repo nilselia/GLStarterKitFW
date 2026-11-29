@@ -18,6 +18,7 @@ constexpr configSTACK_DEPTH_TYPE leds_stack_depth = 512U;
 constexpr UBaseType_t leds_task_priority = tskIDLE_PRIORITY + 1U;
 constexpr UBaseType_t event_queue_length = 4U;
 constexpr TickType_t retry_period = pdMS_TO_TICKS(1000U);
+constexpr TickType_t heartbeat_period = pdMS_TO_TICKS(10000U);
 
 } // namespace
 
@@ -66,8 +67,8 @@ void LedsController::run()
     stm32f407::ButtonEvent event{};
     bool pending = false;
     for (;;) {
-        // Times out only while a state is still pending, to retry it.
-        if (xQueueReceive(events_, &event, pending ? retry_period : portMAX_DELAY) == pdPASS) {
+        // Re-publishes every 10 s as a heartbeat, immediately on SW2 press, or every 1 s on retry.
+        if (xQueueReceive(events_, &event, pending ? retry_period : heartbeat_period) == pdPASS) {
             stm32f407::toggle_green_led();
             green_on_ = !green_on_;
             printf("Green led state: %d\n", green_on_);

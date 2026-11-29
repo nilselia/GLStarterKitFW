@@ -14,6 +14,7 @@ namespace {
 constexpr configSTACK_DEPTH_TYPE publisher_stack_depth = 512U;
 constexpr UBaseType_t publisher_task_priority = tskIDLE_PRIORITY + 1U;
 constexpr TickType_t retry_period = pdMS_TO_TICKS(1000U);
+constexpr TickType_t heartbeat_period = pdMS_TO_TICKS(10000U);
 
 // Formats whole percent as a bare number such as 85.
 std::array<char, 24> make_payload(std::uint8_t fill_percent)
@@ -66,10 +67,17 @@ void FillLevelPublisher::task_entry(void* context)
 void FillLevelPublisher::run()
 {
     std::uint8_t fill_percent = 0U;
+    bool has_value = false;
     bool pending = false;
     for (;;) {
-        (void)xQueueReceive(changes_, &fill_percent, pending ? retry_period : portMAX_DELAY);
-        pending = !client_.publish(topic_.data(), make_payload(fill_percent).data());
+        const TickType_t wait_ticks =
+            !has_value ? portMAX_DELAY : (pending ? retry_period : heartbeat_period);
+        if (xQueueReceive(changes_, &fill_percent, wait_ticks) == pdPASS) {
+            has_value = true;
+        }
+        if (has_value) {
+            pending = !client_.publish(topic_.data(), make_payload(fill_percent).data());
+        }
     }
 }
 
