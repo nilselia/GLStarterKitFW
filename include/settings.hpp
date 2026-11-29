@@ -18,9 +18,9 @@ public:
 
     static constexpr network::MqttBroker mqtt_broker{"test.mosquitto.org", 1883U};
 
-    // Whole percent and tenths of a degree Celsius, matching the DHT11's 1 % and 1 °C resolution.
+    // Whole percent and tenths of a degree Celsius (0.1 °C), matching the LCD UI.
     static constexpr std::uint8_t humidity_reporting_threshold = 1U;
-    static constexpr std::uint16_t temperature_reporting_threshold = 10U;
+    static constexpr std::uint16_t temperature_reporting_threshold = 1U;
 
     // One step of each Screen's last shown digit: 0.1 °C and 1 %.
     static constexpr std::uint16_t ui_temperature_threshold = 1U;
