@@ -1,0 +1,13 @@
+{
+  "id": "bin-001",
+  "type": "waste_bin",
+  "name": "Chalmers Trash Can",
+  "default_latitude": 57.68947,
+  "default_longitude": 11.97393,
+  "topic_template": "smartcity/objects/{id}/location",
+  "broker": {
+    "host": "test.mosquitto.org",
+    "tcp_port": 1883,
+    "ws_url": "wss://test.mosquitto.org:8081"
+  }
+}

@@ -14,6 +14,7 @@ namespace {
 constexpr configSTACK_DEPTH_TYPE publisher_stack_depth = 512U;
 constexpr UBaseType_t publisher_task_priority = tskIDLE_PRIORITY + 1U;
 constexpr TickType_t retry_period = pdMS_TO_TICKS(1000U);
+constexpr TickType_t heartbeat_period = pdMS_TO_TICKS(10000U);
 
 // Formats tenths of a degree Celsius as a bare number such as -12.3.
 std::array<char, 32> make_payload(std::int16_t temperature)
@@ -75,11 +76,12 @@ void TemperaturePublisher::task_entry(void* context)
 void TemperaturePublisher::run()
 {
     std::int16_t temperature = 0;
-    bool pending = false;
+    (void)xQueueReceive(changes_, &temperature, portMAX_DELAY);
+
     for (;;) {
-        // Times out only while a temperature is still pending, to retry it.
-        (void)xQueueReceive(changes_, &temperature, pending ? retry_period : portMAX_DELAY);
-        pending = !client_.publish(topic_.data(), make_payload(temperature).data());
+        (void)xQueueReceive(changes_, &temperature, 0U);
+        const bool sent = client_.publish(topic_.data(), make_payload(temperature).data());
+        vTaskDelay(sent ? heartbeat_period : retry_period);
     }
 }
 

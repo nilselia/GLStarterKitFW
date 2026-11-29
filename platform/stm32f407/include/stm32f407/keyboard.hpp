@@ -41,7 +41,7 @@ public:
     Keyboard(Keyboard&&) = delete;
     Keyboard& operator=(Keyboard&&) = delete;
 
-    // Listeners must be added before start(). Returns false when two are already added.
+    // Listeners must be added before start(). Returns false when full.
     bool add_listener(IButtonListener& listener);
     void start();
 
@@ -54,7 +54,7 @@ private:
     void report_state_changes();
     bool read_button(Button button) const;
 
-    static constexpr std::size_t max_listeners = 2U;
+    static constexpr std::size_t max_listeners = 3U;
 
     static Keyboard* instance_;
 

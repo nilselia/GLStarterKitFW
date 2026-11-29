@@ -14,6 +14,7 @@ namespace {
 constexpr configSTACK_DEPTH_TYPE publisher_stack_depth = 512U;
 constexpr UBaseType_t publisher_task_priority = tskIDLE_PRIORITY + 1U;
 constexpr TickType_t retry_period = pdMS_TO_TICKS(1000U);
+constexpr TickType_t heartbeat_period = pdMS_TO_TICKS(10000U);
 
 // Formats whole percent as a bare number such as 45.
 std::array<char, 24> make_payload(std::uint8_t humidity)
@@ -66,11 +67,12 @@ void HumidityPublisher::task_entry(void* context)
 void HumidityPublisher::run()
 {
     std::uint8_t humidity = 0U;
-    bool pending = false;
+    (void)xQueueReceive(changes_, &humidity, portMAX_DELAY);
+
     for (;;) {
-        // Times out only while a humidity is still pending, to retry it.
-        (void)xQueueReceive(changes_, &humidity, pending ? retry_period : portMAX_DELAY);
-        pending = !client_.publish(topic_.data(), make_payload(humidity).data());
+        (void)xQueueReceive(changes_, &humidity, 0U);
+        const bool sent = client_.publish(topic_.data(), make_payload(humidity).data());
+        vTaskDelay(sent ? heartbeat_period : retry_period);
     }
 }
 

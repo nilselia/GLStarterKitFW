@@ -1,2 +1,40 @@
+# CMake / firmware build outputs
 /build/
+build*/
 /compile_commands.json
+CMakeUserPresets.json
+*.elf
+*.bin
+*.hex
+*.map
+*.o
+*.obj
+*.d
+*.a
+*.su
+*.cyclo
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Web
+node_modules/
+
+# IDE, debugger, and language server caches
+.mcu-debug/
+.cache/
+*.swp
+*.swo
+*~
+
+# OS and local environment files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+.env
+.env.local

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="origin">
+  <title>Smart City Object Map (MQTT + OpenStreetMap)</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  >
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+  >
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Smart City Object Tracker</h1>
+      <span class="subtitle">OpenStreetMap + MQTT</span>
+    </div>
+    <form id="config-form" class="controls">
+      <label>
+        Broker WS URL
+        <input id="broker-url" type="text" value="wss://test.mosquitto.org:8081" required>
+      </label>
+      <label>
+        Object ID
+        <input id="object-id" type="text" value="bin-001" required>
+      </label>
+      <label>
+        STM32 Device ID (optional)
+        <input id="device-id" type="text" placeholder="24-char hex ID">
+      </label>
+      <button type="submit" id="connect-btn">Connect</button>
+    </form>
+  </header>
+
+  <div id="status-banner" class="banner banner-waiting" role="status">
+    Waiting to connect to MQTT broker...
+  </div>
+
+  <main class="layout">
+    <section id="map" aria-label="OpenStreetMap view"></section>
+    <aside class="panel">
+      <h2>Object Details</h2>
+      <dl class="details">
+        <dt>Topic</dt>
+        <dd id="detail-topic">smartcity/objects/bin-001/location</dd>
+        <dt>Object ID</dt>
+        <dd id="detail-id">--</dd>
+        <dt>Type</dt>
+        <dd id="detail-type">--</dd>
+        <dt>Name</dt>
+        <dd id="detail-name">--</dd>
+        <dt>Coordinates</dt>
+        <dd id="detail-coords">No valid coordinates received</dd>
+        <dt>Last Update</dt>
+        <dd id="detail-updated">--</dd>
+      </dl>
+
+      <div id="telemetry-section" class="telemetry">
+        <h2>Bin &amp; STM32 Telemetry</h2>
+        <dl class="details">
+          <dt>Fill Level</dt>
+          <dd id="tel-fill">--</dd>
+          <dt>Temperature</dt>
+          <dd id="tel-temp">--</dd>
+          <dt>Humidity</dt>
+          <dd id="tel-hum">--</dd>
+          <dt>Green LED</dt>
+          <dd id="tel-led">--</dd>
+        </dl>
+        <button type="button" id="empty-bin-btn" class="action-btn" disabled>
+          Empty &amp; Unlock Bin
+        </button>
+      </div>
+
+      <h2>Message Log</h2>
+      <ul id="message-log" class="log"></ul>
+    </aside>
+  </main>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.20/leaflet-maplibre-gl.js"></script>
+  <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
+  <script src="validator.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

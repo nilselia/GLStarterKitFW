@@ -18,6 +18,7 @@ constexpr configSTACK_DEPTH_TYPE leds_stack_depth = 512U;
 constexpr UBaseType_t leds_task_priority = tskIDLE_PRIORITY + 1U;
 constexpr UBaseType_t event_queue_length = 4U;
 constexpr TickType_t retry_period = pdMS_TO_TICKS(1000U);
+constexpr TickType_t heartbeat_period = pdMS_TO_TICKS(10000U);
 
 } // namespace
 
@@ -64,14 +65,22 @@ void LedsController::task_entry(void* context)
 void LedsController::run()
 {
     stm32f407::ButtonEvent event{};
-    bool pending = false;
+    TickType_t next_publish = xTaskGetTickCount();
     for (;;) {
-        // Times out only while a state is still pending, to retry it.
-        if (xQueueReceive(events_, &event, pending ? retry_period : portMAX_DELAY) == pdPASS) {
+        const TickType_t now = xTaskGetTickCount();
+        const TickType_t elapsed = now - next_publish;
+        const bool due = elapsed < (portMAX_DELAY / 2U);
+        if (due) {
+            const bool sent = client_.publish(topic_.data(), green_on_ ? "1" : "0");
+            next_publish = xTaskGetTickCount() + (sent ? heartbeat_period : retry_period);
+            continue;
+        }
+
+        const TickType_t wait_ticks = next_publish - now;
+        if (xQueueReceive(events_, &event, wait_ticks) == pdPASS) {
             stm32f407::toggle_green_led();
             green_on_ = !green_on_;
             printf("Green led state: %d\n", green_on_);
         }
-        pending = !client_.publish(topic_.data(), green_on_ ? "1" : "0");
     }
 }

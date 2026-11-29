@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "settings.hpp"
+
 namespace {
 
 constexpr configSTACK_DEPTH_TYPE ui_stack_depth = 512U;
@@ -87,6 +89,11 @@ void Ui::on_humidity_changed(std::uint8_t humidity)
 void Ui::on_temperature_changed(std::int16_t temperature)
 {
     change([temperature](State& state) { state.temperature = temperature; });
+}
+
+void Ui::on_fill_level_changed(std::uint8_t fill_percent)
+{
+    change([fill_percent](State& state) { state.fill_level = fill_percent; });
 }
 
 void Ui::on_button_event(const stm32f407::ButtonEvent& event)
@@ -178,6 +185,17 @@ void Ui::draw(const State& state)
     case Screen::HUMIDITY:
         title = text_line("Humidity       %");
         value = value_line(state.humidity, whole_line);
+        break;
+    case Screen::FILL_LEVEL:
+        title = text_line("Bin Fill       %");
+        if (state.fill_level.has_value()) {
+            value = whole_line(*state.fill_level);
+            const std::string_view status =
+                *state.fill_level >= Settings::bin_full_threshold_percent ? "FULL" : "OK";
+            std::copy(status.begin(), status.end(), value.begin() + 6U);
+        } else {
+            value = text_line("--");
+        }
         break;
     }
 

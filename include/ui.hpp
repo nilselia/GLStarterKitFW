@@ -8,6 +8,7 @@
 #include "ethernet.hpp"
 #include "mqtt_client.hpp"
 #include "stm32f407/dht11.hpp"
+#include "stm32f407/fill_sensor.hpp"
 #include "stm32f407/keyboard.hpp"
 #include "stm32f407/wh1602.hpp"
 
@@ -23,6 +24,7 @@ namespace ui {
 // what they hear; the UI's own task does all drawing.
 class Ui final : public stm32f407::IHumidityListener,
                  public stm32f407::ITemperatureListener,
+                 public stm32f407::IFillLevelListener,
                  public stm32f407::IButtonListener,
                  public network::ILinkStateClient,
                  public network::IBrokerConnectionListener {
@@ -39,6 +41,7 @@ public:
 
     void on_humidity_changed(std::uint8_t humidity) override;
     void on_temperature_changed(std::int16_t temperature) override;
+    void on_fill_level_changed(std::uint8_t fill_percent) override;
     void on_button_event(const stm32f407::ButtonEvent& event) override;
     void on_link_state_changed(network::LinkState state) override;
     void on_broker_connection_changed(bool connected) override;
@@ -48,9 +51,10 @@ private:
         NETWORK,
         TEMPERATURE,
         HUMIDITY,
+        FILL_LEVEL,
     };
 
-    static constexpr std::size_t screen_count = 3U;
+    static constexpr std::size_t screen_count = 4U;
 
     struct State {
         Screen screen = Screen::NETWORK;
@@ -58,6 +62,7 @@ private:
         bool broker_connected = false;
         std::optional<std::int16_t> temperature;
         std::optional<std::uint8_t> humidity;
+        std::optional<std::uint8_t> fill_level;
     };
 
     using Line = std::array<char, stm32f407::Wh1602::columns>;
