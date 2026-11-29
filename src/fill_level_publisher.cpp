@@ -67,17 +67,12 @@ void FillLevelPublisher::task_entry(void* context)
 void FillLevelPublisher::run()
 {
     std::uint8_t fill_percent = 0U;
-    bool has_value = false;
-    bool pending = false;
+    (void)xQueueReceive(changes_, &fill_percent, portMAX_DELAY);
+
     for (;;) {
-        const TickType_t wait_ticks =
-            !has_value ? portMAX_DELAY : (pending ? retry_period : heartbeat_period);
-        if (xQueueReceive(changes_, &fill_percent, wait_ticks) == pdPASS) {
-            has_value = true;
-        }
-        if (has_value) {
-            pending = !client_.publish(topic_.data(), make_payload(fill_percent).data());
-        }
+        (void)xQueueReceive(changes_, &fill_percent, 0U);
+        const bool sent = client_.publish(topic_.data(), make_payload(fill_percent).data());
+        vTaskDelay(sent ? heartbeat_period : retry_period);
     }
 }
 

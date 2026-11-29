@@ -76,17 +76,12 @@ void TemperaturePublisher::task_entry(void* context)
 void TemperaturePublisher::run()
 {
     std::int16_t temperature = 0;
-    bool has_value = false;
-    bool pending = false;
+    (void)xQueueReceive(changes_, &temperature, portMAX_DELAY);
+
     for (;;) {
-        const TickType_t wait_ticks =
-            !has_value ? portMAX_DELAY : (pending ? retry_period : heartbeat_period);
-        if (xQueueReceive(changes_, &temperature, wait_ticks) == pdPASS) {
-            has_value = true;
-        }
-        if (has_value) {
-            pending = !client_.publish(topic_.data(), make_payload(temperature).data());
-        }
+        (void)xQueueReceive(changes_, &temperature, 0U);
+        const bool sent = client_.publish(topic_.data(), make_payload(temperature).data());
+        vTaskDelay(sent ? heartbeat_period : retry_period);
     }
 }
 
