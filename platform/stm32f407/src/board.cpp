@@ -78,20 +78,50 @@ bool initialize_system_clock()
 
 void initialize_board()
 {
+    __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
 
+    // LD4 (PD12 Green), LD3 (PD13 Orange), LD5 (PD14 Red), LD6 (PD15 Blue).
     GPIO_InitTypeDef gpio{};
-    gpio.Pin = GPIO_PIN_12;
+    gpio.Pin = GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15;
     gpio.Mode = GPIO_MODE_OUTPUT_PP;
     gpio.Pull = GPIO_NOPULL;
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(GPIOD, &gpio);
-    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15, GPIO_PIN_RESET);
+
+    // Discovery onboard User Blue Button B1 on PA0 (active-HIGH, external 220k pull-down).
+    GPIO_InitTypeDef btn{};
+    btn.Pin = GPIO_PIN_0;
+    btn.Mode = GPIO_MODE_INPUT;
+    btn.Pull = GPIO_NOPULL;
+    btn.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOA, &btn);
 }
 
 void toggle_green_led()
 {
     HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12);
+}
+
+void set_orange_led(bool on)
+{
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_13, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
+void set_red_led(bool on)
+{
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_14, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
+void set_blue_led(bool on)
+{
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_15, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
+bool read_user_button()
+{
+    return HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET;
 }
 
 [[noreturn]] void halt()

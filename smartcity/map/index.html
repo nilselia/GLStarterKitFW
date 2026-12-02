@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="origin">
-  <title>Smart City Object Map (MQTT + OpenStreetMap)</title>
+  <title>Smart City Waste Operations Center — STM32F407 + OpenStreetMap</title>
   <link
     rel="stylesheet"
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -20,8 +20,8 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <h1>Smart City Object Tracker</h1>
-      <span class="subtitle">OpenStreetMap + MQTT</span>
+      <h1>Smart City Waste Operations Center</h1>
+      <span class="subtitle">STM32F407 + FreeRTOS + LSM9DS1 + SPI Flash Black-Box + OpenStreetMap</span>
     </div>
     <form id="config-form" class="controls">
       <label>
@@ -29,59 +29,212 @@
         <input id="broker-url" type="text" value="wss://test.mosquitto.org:8081" required>
       </label>
       <label>
-        Object ID
+        Primary Object ID
         <input id="object-id" type="text" value="bin-001" required>
       </label>
       <label>
-        STM32 Device ID (optional)
-        <input id="device-id" type="text" placeholder="24-char hex ID">
+        STM32 Device ID (auto if blank)
+        <input id="device-id" type="text" placeholder="Auto-detect 24-hex ID">
       </label>
-      <button type="submit" id="connect-btn">Connect</button>
+      <button type="submit" id="connect-btn" class="btn-primary">Connect</button>
+      <button type="button" id="route-btn" class="btn-secondary">Optimize Route</button>
+      <button type="button" id="demo-btn" class="btn-outline">Fleet Demo</button>
     </form>
   </header>
+
+  <section class="kpi-strip" aria-label="Fleet KPIs">
+    <div class="kpi"><span class="kpi-label">Tracked Bins</span><strong id="kpi-bins">0</strong></div>
+    <div class="kpi"><span class="kpi-label">Need Service</span><strong id="kpi-service">0</strong></div>
+    <div class="kpi"><span class="kpi-label">Active Alerts</span><strong id="kpi-alerts">0</strong></div>
+    <div class="kpi"><span class="kpi-label">Route Savings</span><strong id="kpi-savings">--</strong></div>
+    <div class="kpi"><span class="kpi-label">STM32 Link</span><strong id="kpi-device">Waiting</strong></div>
+  </section>
 
   <div id="status-banner" class="banner banner-waiting" role="status">
     Waiting to connect to MQTT broker...
   </div>
 
   <main class="layout">
-    <section id="map" aria-label="OpenStreetMap view"></section>
+    <section id="map" aria-label="OpenStreetMap Smart City Fleet View"></section>
     <aside class="panel">
-      <h2>Object Details</h2>
-      <dl class="details">
-        <dt>Topic</dt>
-        <dd id="detail-topic">smartcity/objects/bin-001/location</dd>
-        <dt>Object ID</dt>
-        <dd id="detail-id">--</dd>
-        <dt>Type</dt>
-        <dd id="detail-type">--</dd>
-        <dt>Name</dt>
-        <dd id="detail-name">--</dd>
-        <dt>Coordinates</dt>
-        <dd id="detail-coords">No valid coordinates received</dd>
-        <dt>Last Update</dt>
-        <dd id="detail-updated">--</dd>
-      </dl>
+      <nav class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="control">Control</button>
+        <button type="button" class="tab" data-tab="forensics">Motion &amp; Box</button>
+        <button type="button" class="tab" data-tab="health">RTOS Health</button>
+        <button type="button" class="tab" data-tab="fleet">Fleet &amp; Log</button>
+      </nav>
 
-      <div id="telemetry-section" class="telemetry">
-        <h2>Bin &amp; STM32 Telemetry</h2>
-        <dl class="details">
-          <dt>Fill Level</dt>
-          <dd id="tel-fill">--</dd>
-          <dt>Temperature</dt>
-          <dd id="tel-temp">--</dd>
-          <dt>Humidity</dt>
-          <dd id="tel-hum">--</dd>
-          <dt>Green LED</dt>
-          <dd id="tel-led">--</dd>
-        </dl>
-        <button type="button" id="empty-bin-btn" class="action-btn" disabled>
-          Empty &amp; Unlock Bin
-        </button>
-      </div>
+      <!-- TAB 1: CONTROL & OVERVIEW -->
+      <section class="tab-pane active" id="pane-control">
+        <div class="card">
+          <div class="card-head">
+            <h2 id="detail-name">No bin selected</h2>
+            <span id="severity-badge" class="badge badge-muted">WAIT</span>
+          </div>
+          <div id="alert-pills" class="pill-list"></div>
+          <dl class="details">
+            <dt>Object ID</dt>
+            <dd id="detail-id">--</dd>
+            <dt>Topic</dt>
+            <dd id="detail-topic">smartcity/objects/bin-001/location</dd>
+            <dt>Coordinates</dt>
+            <dd id="detail-coords">No valid coordinates received</dd>
+            <dt>Last Update</dt>
+            <dd id="detail-updated">--</dd>
+          </dl>
+        </div>
 
-      <h2>Message Log</h2>
-      <ul id="message-log" class="log"></ul>
+        <div class="card">
+          <h2>Bin Fill &amp; Environment</h2>
+          <div class="fill-meter-wrap">
+            <div class="fill-meter-head">
+              <span id="tel-fill">--</span>
+              <span id="tel-eta" class="muted-small">ETA: --</span>
+            </div>
+            <div class="fill-track">
+              <div id="fill-bar" class="fill-bar" style="width: 0%"></div>
+              <div id="fill-thresh-mark" class="fill-thresh" style="left: 80%"></div>
+            </div>
+          </div>
+          <dl class="details">
+            <dt>Lid Lock</dt>
+            <dd id="tel-lid">--</dd>
+            <dt>Collections</dt>
+            <dd id="tel-collections">--</dd>
+            <dt>Temp (DHT11)</dt>
+            <dd id="tel-temp">--</dd>
+            <dt>Temp (LM335Z)</dt>
+            <dd id="tel-analog-temp">--</dd>
+            <dt>Humidity</dt>
+            <dd id="tel-hum">--</dd>
+            <dt>Green LED</dt>
+            <dd id="tel-led">--</dd>
+          </dl>
+          <canvas id="trend-canvas" width="320" height="92" aria-label="Fill and temperature trend"></canvas>
+        </div>
+
+        <div class="card">
+          <h2>Remote Actuator Control</h2>
+          <button type="button" id="empty-bin-btn" class="action-btn action-green" disabled>
+            Empty &amp; Unlock Bin (0%)
+          </button>
+          <div class="btn-grid-3">
+            <button type="button" id="lock-lid-btn" class="action-btn action-red" disabled>Lock Lid</button>
+            <button type="button" id="unlock-lid-btn" class="action-btn action-blue" disabled>Unlock Lid</button>
+            <button type="button" id="auto-lid-btn" class="action-btn action-slate" disabled>Auto Lid</button>
+          </div>
+          <div class="threshold-row">
+            <label for="threshold-slider">Full Threshold: <strong id="threshold-val">80%</strong></label>
+            <div class="threshold-controls">
+              <input id="threshold-slider" type="range" min="50" max="95" step="5" value="80">
+              <button type="button" id="apply-threshold-btn" class="btn-small" disabled>Apply</button>
+            </div>
+          </div>
+          <div class="btn-grid-2">
+            <button type="button" id="calibrate-btn" class="btn-small" disabled>Calibrate IMU</button>
+            <button type="button" id="clear-alerts-btn" class="btn-small" disabled>Clear Alerts</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: MOTION & SPI FLASH BLACK-BOX FORENSICS -->
+      <section class="tab-pane" id="pane-forensics">
+        <div class="card">
+          <h2>9-DoF Motion Sensor (LSM9DS1)</h2>
+          <div class="motion-grid">
+            <div class="compass-box">
+              <svg viewBox="0 0 100 100" width="84" height="84" aria-label="Compass heading">
+                <circle cx="50" cy="50" r="44" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
+                <text x="50" y="16" font-size="10" font-weight="700" text-anchor="middle" fill="#dc2626">N</text>
+                <text x="86" y="53" font-size="9" text-anchor="middle" fill="#64748b">E</text>
+                <text x="50" y="92" font-size="9" text-anchor="middle" fill="#64748b">S</text>
+                <text x="14" y="53" font-size="9" text-anchor="middle" fill="#64748b">W</text>
+                <g id="compass-needle" transform="rotate(0 50 50)">
+                  <polygon points="50,18 44,50 56,50" fill="#dc2626"/>
+                  <polygon points="50,82 44,50 56,50" fill="#334155"/>
+                </g>
+                <circle cx="50" cy="50" r="4" fill="#0f172a"/>
+              </svg>
+              <span id="mot-heading" class="muted-small">-- deg</span>
+            </div>
+            <dl class="details compact">
+              <dt>Roll / Pitch</dt>
+              <dd id="mot-tilt">--</dd>
+              <dt>Resultant G</dt>
+              <dd id="mot-g">--</dd>
+              <dt>Accel XYZ</dt>
+              <dd id="mot-xyz">--</dd>
+              <dt>Tip Status</dt>
+              <dd id="mot-tip">--</dd>
+              <dt>Calibrated</dt>
+              <dd id="mot-cal">--</dd>
+            </dl>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>SPI Flash Black-Box (CRC-32)</h2>
+            <span id="incident-crc-badge" class="badge badge-muted">NO DATA</span>
+          </div>
+          <p id="incident-meta" class="muted-small">
+            2.0 s pre-trigger + 1.0 s post-trigger waveform stored on SST25VF016B Flash.
+          </p>
+          <canvas id="waveform-canvas" width="320" height="150" aria-label="Black-box 3-second impact waveform"></canvas>
+          <div class="btn-grid-2" style="margin-top: 0.6rem;">
+            <button type="button" id="read-incident-btn" class="action-btn action-blue" disabled>Read Flash Log</button>
+            <button type="button" id="tamper-test-btn" class="action-btn action-red" disabled>Test CRC Tamper</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: RTOS & HARDWARE HEALTH -->
+      <section class="tab-pane" id="pane-health">
+        <div class="card">
+          <h2>STM32F407 FreeRTOS Diagnostics</h2>
+          <dl class="details">
+            <dt>Device ID</dt>
+            <dd id="diag-device">--</dd>
+            <dt>EUI-48 MAC</dt>
+            <dd id="diag-eui48">--</dd>
+            <dt>Uptime</dt>
+            <dd id="diag-uptime">--</dd>
+            <dt>Reset Cause</dt>
+            <dd id="diag-reset">--</dd>
+            <dt>Free Heap</dt>
+            <dd id="diag-heap">--</dd>
+            <dt>Min Stack</dt>
+            <dd id="diag-stack">--</dd>
+            <dt>Watchdog</dt>
+            <dd id="diag-iwdg">--</dd>
+          </dl>
+        </div>
+
+        <div class="card">
+          <h2>Onboard Peripheral Probe</h2>
+          <div id="hw-grid" class="hw-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: FLEET ROSTER & MESSAGE LOG -->
+      <section class="tab-pane" id="pane-fleet">
+        <div class="card">
+          <h2>Smart Collection Route</h2>
+          <div id="route-summary" class="muted-small">
+            Click <strong>Optimize Route</strong> to compute the shortest TSP tour across bins needing service.
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Fleet Roster</h2>
+          <ul id="fleet-list" class="fleet-list"></ul>
+        </div>
+
+        <div class="card">
+          <h2>MQTT Event &amp; Validation Log</h2>
+          <ul id="message-log" class="log"></ul>
+        </div>
+      </section>
     </aside>
   </main>
 
@@ -94,6 +247,7 @@
   <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.20/leaflet-maplibre-gl.js"></script>
   <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js"></script>
   <script src="validator.js"></script>
+  <script src="analytics.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

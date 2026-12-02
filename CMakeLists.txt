@@ -24,12 +24,15 @@ add_executable(${PROJECT_NAME}
     src/errors.cpp
     src/ethernet.cpp
     src/fill_level_publisher.cpp
+    src/health_monitor.cpp
     src/humidity_publisher.cpp
     src/leds_controller.cpp
     src/location_publisher.cpp
     src/main.cpp
+    src/motion_monitor.cpp
     src/mqtt_client.cpp
     src/mqtt_transport.cpp
+    src/smart_bin_telemetry.cpp
     src/tcp_echo_server.cpp
     src/temperature_publisher.cpp
     src/ui.cpp

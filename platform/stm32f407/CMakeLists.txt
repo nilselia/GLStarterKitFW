@@ -1,11 +1,17 @@
 add_library(stm32f407_platform OBJECT
+    src/analog_temp.cpp
     src/board.cpp
     src/console.cpp
     src/device_id.cpp
     src/dht11.cpp
+    src/eeprom_eui48.cpp
     src/ethernet.c
     src/fill_sensor.cpp
+    src/hardware_safety.cpp
+    src/i2c1_bus.cpp
     src/keyboard.cpp
+    src/lsm9ds1.cpp
+    src/spi_flash.cpp
     src/system.cpp
     src/wh1602.cpp
     ${PROJECT_SOURCE_DIR}/third_party/cmsis-device-f4/Source/Templates/gcc/startup_stm32f407xx.s
@@ -21,6 +27,7 @@ target_include_directories(stm32f407_platform PUBLIC include)
 target_link_libraries(stm32f407_platform PUBLIC
     freertos_kernel
     freertos_plus_tcp_network_if_common
+    lsm9ds1_pid
     stm32f4_hal
     printf
 )

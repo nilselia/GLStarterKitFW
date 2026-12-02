@@ -1,27 +1,23 @@
 #include "stm32f407/fill_sensor.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 
-extern "C" {
-#include "task.h"
-}
-
+#include "stm32f407/board.hpp"
 #include "stm32f4xx_hal.h"
 
 namespace {
 
 constexpr configSTACK_DEPTH_TYPE fill_sensor_stack_depth = 384U;
-constexpr UBaseType_t fill_sensor_task_priority = tskIDLE_PRIORITY + 1U;
-constexpr UBaseType_t event_queue_length = 8U;
+constexpr UBaseType_t fill_sensor_task_priority = tskIDLE_PRIORITY + 2U;
+constexpr UBaseType_t event_queue_length = 12U;
 constexpr std::uint8_t fill_step_percent = 10U;
+constexpr std::uint8_t min_threshold_percent = 50U;
+constexpr std::uint8_t max_threshold_percent = 95U;
 
-// Onboard STM32F407-DISC1 red LED LD5 mirrors the full-bin alert.
-constexpr std::uint16_t onboard_red_led_pin = GPIO_PIN_14; // PD14
-
-// Green Starter Kit PCA9685PW PWM driver on I2C1 (PB6 SCL, PB9 SDA, PB7 OE#).
-constexpr std::uint16_t pca9685_address = 0x40U << 1U;
+// Green Starter Kit PCA9685PW PWM driver on shared I2C1 (7-bit 0x40, PB7 OE#).
+constexpr std::uint8_t pca9685_addr_7bit = 0x40U;
 constexpr std::uint16_t pca9685_oe_pin = GPIO_PIN_7; // PB7 (active-low)
-constexpr std::uint32_t i2c_timeout_ms = 50U;
 
 constexpr std::uint8_t pca9685_reg_mode1 = 0x00U;
 constexpr std::uint8_t pca9685_reg_mode2 = 0x01U;
@@ -40,15 +36,26 @@ constexpr std::uint8_t pwm_channel_lid_servo = 2U;
 constexpr std::uint16_t servo_open_ticks = 205U;   // ~1.0 ms (0 deg, lid open)
 constexpr std::uint16_t servo_closed_ticks = 310U; // ~1.5 ms (90 deg, lid locked)
 
-I2C_HandleTypeDef i2c1_handle{};
-
 } // namespace
 
 namespace stm32f407 {
 
-FillSensor::FillSensor(std::uint8_t full_threshold_percent)
-    : full_threshold_percent_(full_threshold_percent)
+FillSensor::FillSensor(I2c1Bus& i2c_bus, std::uint8_t full_threshold_percent)
+    : i2c_bus_(i2c_bus)
 {
+    state_.full_threshold_percent =
+        std::clamp(full_threshold_percent, min_threshold_percent, max_threshold_percent);
+}
+
+void FillSensor::restore_state(std::uint8_t fill_percent,
+                               std::uint8_t full_threshold_percent,
+                               std::uint32_t collection_count)
+{
+    configASSERT(!started_);
+    state_.fill_percent = std::min<std::uint8_t>(fill_percent, 100U);
+    state_.full_threshold_percent =
+        std::clamp(full_threshold_percent, min_threshold_percent, max_threshold_percent);
+    state_.collection_count = collection_count;
 }
 
 bool FillSensor::add_fill_level_listener(IFillLevelListener& listener, std::uint8_t threshold)
@@ -62,6 +69,16 @@ bool FillSensor::add_fill_level_listener(IFillLevelListener& listener, std::uint
 
     subscriptions_[subscription_count_] = Subscription{&listener, threshold, std::nullopt};
     ++subscription_count_;
+    return true;
+}
+
+bool FillSensor::add_state_listener(IBinStateListener& listener)
+{
+    configASSERT(!started_);
+    if (state_listener_count_ == state_listeners_.size()) {
+        return false;
+    }
+    state_listeners_[state_listener_count_++] = &listener;
     return true;
 }
 
@@ -79,7 +96,7 @@ bool FillSensor::start()
                     fill_sensor_stack_depth,
                     this,
                     fill_sensor_task_priority,
-                    nullptr) != pdPASS) {
+                    &task_handle_) != pdPASS) {
         return false;
     }
 
@@ -87,17 +104,25 @@ bool FillSensor::start()
     return true;
 }
 
+BinActuatorState FillSensor::snapshot() const
+{
+    taskENTER_CRITICAL();
+    const BinActuatorState copy = state_;
+    taskEXIT_CRITICAL();
+    return copy;
+}
+
 void FillSensor::on_button_event(const ButtonEvent& event)
 {
-    if (event.type != ButtonEventType::PRESSED) {
+    if (!started_ || commands_ == nullptr || event.type != ButtonEventType::PRESSED) {
         return;
     }
     if (event.button == Button::SW5) {
-        const Command command = Command::INCREASE;
-        (void)xQueueSend(commands_, &command, 0U);
+        const Command cmd{CommandType::INCREASE, 0U};
+        (void)xQueueSend(commands_, &cmd, 0U);
     } else if (event.button == Button::SW4) {
-        const Command command = Command::DECREASE;
-        (void)xQueueSend(commands_, &command, 0U);
+        const Command cmd{CommandType::DECREASE, 0U};
+        (void)xQueueSend(commands_, &cmd, 0U);
     }
 }
 
@@ -106,8 +131,37 @@ void FillSensor::empty()
     if (!started_ || commands_ == nullptr) {
         return;
     }
-    const Command command = Command::EMPTY;
-    (void)xQueueSend(commands_, &command, 0U);
+    const Command cmd{CommandType::EMPTY, 0U};
+    (void)xQueueSend(commands_, &cmd, 0U);
+}
+
+void FillSensor::set_lock_mode(LidLockMode mode)
+{
+    if (!started_ || commands_ == nullptr) {
+        return;
+    }
+    const Command cmd{CommandType::SET_LOCK_MODE, static_cast<std::uint8_t>(mode)};
+    (void)xQueueSend(commands_, &cmd, 0U);
+}
+
+void FillSensor::set_full_threshold(std::uint8_t threshold_percent)
+{
+    if (!started_ || commands_ == nullptr) {
+        return;
+    }
+    const std::uint8_t clamped =
+        std::clamp(threshold_percent, min_threshold_percent, max_threshold_percent);
+    const Command cmd{CommandType::SET_THRESHOLD, clamped};
+    (void)xQueueSend(commands_, &cmd, 0U);
+}
+
+void FillSensor::set_fire_lock(bool active)
+{
+    if (!started_ || commands_ == nullptr) {
+        return;
+    }
+    const Command cmd{CommandType::SET_FIRE_LOCK, static_cast<std::uint8_t>(active ? 1U : 0U)};
+    (void)xQueueSend(commands_, &cmd, 0U);
 }
 
 void FillSensor::task_entry(void* context)
@@ -117,16 +171,6 @@ void FillSensor::task_entry(void* context)
 
 void FillSensor::configure_hardware()
 {
-    // PD14: onboard Discovery red LED LD5.
-    __HAL_RCC_GPIOD_CLK_ENABLE();
-    GPIO_InitTypeDef onboard_led{};
-    onboard_led.Pin = onboard_red_led_pin;
-    onboard_led.Mode = GPIO_MODE_OUTPUT_PP;
-    onboard_led.Pull = GPIO_NOPULL;
-    onboard_led.Speed = GPIO_SPEED_FREQ_LOW;
-    HAL_GPIO_Init(GPIOD, &onboard_led);
-    HAL_GPIO_WritePin(GPIOD, onboard_red_led_pin, GPIO_PIN_RESET);
-
     // PB7: PCA9685 OE# (active-low -> drive LOW to enable PWM outputs).
     __HAL_RCC_GPIOB_CLK_ENABLE();
     GPIO_InitTypeDef oe_gpio{};
@@ -137,38 +181,16 @@ void FillSensor::configure_hardware()
     HAL_GPIO_Init(GPIOB, &oe_gpio);
     HAL_GPIO_WritePin(GPIOB, pca9685_oe_pin, GPIO_PIN_RESET);
 
-    // PB6 (I2C1_SCL) and PB9 (I2C1_SDA) for PCA9685PW.
-    GPIO_InitTypeDef i2c_gpio{};
-    i2c_gpio.Pin = GPIO_PIN_6 | GPIO_PIN_9;
-    i2c_gpio.Mode = GPIO_MODE_AF_OD;
-    i2c_gpio.Pull = GPIO_PULLUP;
-    i2c_gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-    i2c_gpio.Alternate = GPIO_AF4_I2C1;
-    HAL_GPIO_Init(GPIOB, &i2c_gpio);
-
-    __HAL_RCC_I2C1_CLK_ENABLE();
-    i2c1_handle.Instance = I2C1;
-    i2c1_handle.Init.ClockSpeed = 100000U;
-    i2c1_handle.Init.DutyCycle = I2C_DUTYCYCLE_2;
-    i2c1_handle.Init.OwnAddress1 = 0U;
-    i2c1_handle.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
-    i2c1_handle.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
-    i2c1_handle.Init.OwnAddress2 = 0U;
-    i2c1_handle.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
-    i2c1_handle.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
-    pca9685_ready_ = (HAL_I2C_Init(&i2c1_handle) == HAL_OK) && initialize_pca9685();
+    const bool ready = i2c_bus_.is_initialized() && initialize_pca9685();
+    taskENTER_CRITICAL();
+    state_.pca9685_ready = ready;
+    taskEXIT_CRITICAL();
 }
 
 bool FillSensor::initialize_pca9685()
 {
-    auto write_reg = [](std::uint8_t reg, std::uint8_t value) -> bool {
-        return HAL_I2C_Mem_Write(&i2c1_handle,
-                                 pca9685_address,
-                                 reg,
-                                 I2C_MEMADD_SIZE_8BIT,
-                                 &value,
-                                 1U,
-                                 i2c_timeout_ms) == HAL_OK;
+    auto write_reg = [this](std::uint8_t reg, std::uint8_t value) -> bool {
+        return i2c_bus_.write_reg(pca9685_addr_7bit, reg, &value, 1U);
     };
 
     // Enter sleep to program the 50 Hz prescaler, then wake with auto-increment enabled.
@@ -187,79 +209,120 @@ void FillSensor::set_pwm_channel(std::uint8_t channel,
                                  std::uint16_t on_tick,
                                  std::uint16_t off_tick)
 {
-    if (!pca9685_ready_) {
+    if (!state_.pca9685_ready) {
         return;
     }
 
-    std::uint8_t data[4]{
+    const std::uint8_t data[4]{
         static_cast<std::uint8_t>(on_tick & 0xFFU),
         static_cast<std::uint8_t>((on_tick >> 8U) & 0x1FU),
         static_cast<std::uint8_t>(off_tick & 0xFFU),
         static_cast<std::uint8_t>((off_tick >> 8U) & 0x1FU),
     };
     const auto reg = static_cast<std::uint8_t>(pca9685_reg_led0_on_l + (4U * channel));
-    (void)HAL_I2C_Mem_Write(&i2c1_handle,
-                            pca9685_address,
-                            reg,
-                            I2C_MEMADD_SIZE_8BIT,
-                            data,
-                            sizeof(data),
-                            i2c_timeout_ms);
+    (void)i2c_bus_.write_reg(pca9685_addr_7bit, reg, data, sizeof(data));
 }
 
 void FillSensor::set_pwm_led(std::uint8_t channel, bool on)
 {
     if (on) {
-        set_pwm_channel(channel, 0x1000U, 0U); // Full ON
+        set_pwm_channel(channel, 0x1000U, 0U);
     } else {
-        set_pwm_channel(channel, 0U, 0x1000U); // Full OFF
+        set_pwm_channel(channel, 0U, 0x1000U);
     }
 }
 
-void FillSensor::update_outputs(std::uint8_t fill_percent)
+void FillSensor::update_outputs()
 {
-    const bool full = fill_percent >= full_threshold_percent_;
-    HAL_GPIO_WritePin(GPIOD, onboard_red_led_pin, full ? GPIO_PIN_SET : GPIO_PIN_RESET);
-    set_pwm_led(pwm_channel_green_led, !full);
-    set_pwm_led(pwm_channel_red_led, full);
-    set_pwm_channel(pwm_channel_lid_servo, 0U, full ? servo_closed_ticks : servo_open_ticks);
+    const bool full = state_.fill_percent >= state_.full_threshold_percent;
+    bool locked = full;
+
+    // Fire interlock overrides manual unlock so oxygen is starved on thermal hazard.
+    if (state_.fire_locked) {
+        locked = true;
+    } else if (state_.lock_mode == LidLockMode::FORCE_LOCK) {
+        locked = true;
+    } else if (state_.lock_mode == LidLockMode::FORCE_UNLOCK) {
+        locked = false;
+    }
+
+    taskENTER_CRITICAL();
+    state_.lid_locked = locked;
+    taskEXIT_CRITICAL();
+
+    set_red_led(locked || full);
+    set_pwm_led(pwm_channel_green_led, !locked);
+    set_pwm_led(pwm_channel_red_led, locked);
+    set_pwm_channel(pwm_channel_lid_servo, 0U, locked ? servo_closed_ticks : servo_open_ticks);
 }
 
-void FillSensor::report(std::uint8_t fill_percent)
+void FillSensor::report()
 {
+    const BinActuatorState copy = snapshot();
+
     for (std::size_t index = 0U; index < subscription_count_; ++index) {
         Subscription& sub = subscriptions_[index];
         if (!sub.reported.has_value() ||
-            std::abs(static_cast<int>(fill_percent) - static_cast<int>(*sub.reported)) >=
+            std::abs(static_cast<int>(copy.fill_percent) - static_cast<int>(*sub.reported)) >=
                 static_cast<int>(sub.threshold)) {
-            sub.reported = fill_percent;
-            sub.listener->on_fill_level_changed(fill_percent);
+            sub.reported = copy.fill_percent;
+            sub.listener->on_fill_level_changed(copy.fill_percent);
         }
+    }
+
+    for (std::size_t index = 0U; index < state_listener_count_; ++index) {
+        state_listeners_[index]->on_bin_state_changed(copy);
     }
 }
 
 void FillSensor::run()
 {
     configure_hardware();
-    update_outputs(fill_percent_);
-    report(fill_percent_);
+    update_outputs();
+    report();
 
     Command command{};
     for (;;) {
         if (xQueueReceive(commands_, &command, portMAX_DELAY) == pdPASS) {
-            if (command == Command::INCREASE) {
-                fill_percent_ = (fill_percent_ + fill_step_percent <= 100U)
-                                    ? static_cast<std::uint8_t>(fill_percent_ + fill_step_percent)
-                                    : 100U;
-            } else if (command == Command::DECREASE) {
-                fill_percent_ = (fill_percent_ >= fill_step_percent)
-                                    ? static_cast<std::uint8_t>(fill_percent_ - fill_step_percent)
-                                    : 0U;
-            } else if (command == Command::EMPTY) {
-                fill_percent_ = 0U;
+            bool changed = true;
+            switch (command.type) {
+            case CommandType::INCREASE: {
+                const unsigned next = static_cast<unsigned>(state_.fill_percent) +
+                                      static_cast<unsigned>(fill_step_percent);
+                state_.fill_percent = static_cast<std::uint8_t>(std::min<unsigned>(next, 100U));
+                break;
             }
-            update_outputs(fill_percent_);
-            report(fill_percent_);
+            case CommandType::DECREASE:
+                state_.fill_percent = (state_.fill_percent >= fill_step_percent)
+                                          ? static_cast<std::uint8_t>(state_.fill_percent - fill_step_percent)
+                                          : 0U;
+                break;
+            case CommandType::EMPTY:
+                state_.fill_percent = 0U;
+                state_.lock_mode = LidLockMode::AUTO;
+                ++state_.collection_count;
+                break;
+            case CommandType::SET_LOCK_MODE:
+                if (command.param <= static_cast<std::uint8_t>(LidLockMode::FORCE_UNLOCK)) {
+                    state_.lock_mode = static_cast<LidLockMode>(command.param);
+                } else {
+                    changed = false;
+                }
+                break;
+            case CommandType::SET_THRESHOLD:
+                state_.full_threshold_percent =
+                    std::clamp(command.param, min_threshold_percent, max_threshold_percent);
+                break;
+            case CommandType::SET_FIRE_LOCK:
+                changed = (state_.fire_locked != (command.param != 0U));
+                state_.fire_locked = (command.param != 0U);
+                break;
+            }
+
+            if (changed) {
+                update_outputs();
+                report();
+            }
         }
     }
 }

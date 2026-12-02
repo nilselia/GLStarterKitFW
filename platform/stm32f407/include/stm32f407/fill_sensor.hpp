@@ -5,14 +5,32 @@
 #include <cstdint>
 #include <optional>
 
+#include "stm32f407/i2c1_bus.hpp"
 #include "stm32f407/keyboard.hpp"
 
 extern "C" {
 #include "FreeRTOS.h"
 #include "queue.h"
+#include "task.h"
 }
 
 namespace stm32f407 {
+
+enum class LidLockMode : std::uint8_t {
+    AUTO = 0U,
+    FORCE_LOCK = 1U,
+    FORCE_UNLOCK = 2U,
+};
+
+struct BinActuatorState {
+    std::uint8_t fill_percent = 20U;
+    std::uint8_t full_threshold_percent = 80U;
+    std::uint32_t collection_count = 0U;
+    LidLockMode lock_mode = LidLockMode::AUTO;
+    bool lid_locked = false;
+    bool fire_locked = false;
+    bool pca9685_ready = false;
+};
 
 class IFillLevelListener {
 public:
@@ -23,38 +41,66 @@ protected:
     ~IFillLevelListener() = default;
 };
 
-// Simulates Smart Waste Bin fill level (0..100 %) using Starter Kit buttons
-// SW4 (-10 %) and SW5 (+10 %), and drives external outputs on the green board's
-// PCA9685 PWM header (I2C1 0x40, PB7 OE#):
-// - PWM ch 0: External Green LED (ON when fill < full_threshold_percent)
-// - PWM ch 1: External Red LED   (ON when fill >= full_threshold_percent)
-// - PWM ch 2: SG90 Micro Servo   (0 deg open when OK, 90 deg locked when FULL)
-// - PD14:     Onboard Discovery Red LED LD5 (mirrors FULL state)
+class IBinStateListener {
+public:
+    virtual void on_bin_state_changed(const BinActuatorState& state) = 0;
+
+protected:
+    ~IBinStateListener() = default;
+};
+
+// Smart Waste Bin fill & lid-lock actuator controller:
+// - SW4 (-10 %) / SW5 (+10 %) local fill simulation
+// - Drives green board PCA9685PW PWM header over shared I2C1 (0x40, PB7 OE#):
+//     * PWM ch 0: External Green LED (ON when lid open & OK)
+//     * PWM ch 1: External Red LED   (ON when FULL, FIRE, or FORCE_LOCK)
+//     * PWM ch 2: SG90 Micro Servo   (0 deg open, 90 deg locked)
+// - Mirrors FULL/FIRE state on Discovery Red LED LD5 (PD14)
+// - Thread-safe remote commands: empty(), set_lock_mode(), set_full_threshold(), set_fire_lock()
 class FillSensor final : public IButtonListener {
 public:
-    explicit FillSensor(std::uint8_t full_threshold_percent = 80U);
+    explicit FillSensor(I2c1Bus& i2c_bus, std::uint8_t full_threshold_percent = 80U);
 
     FillSensor(const FillSensor&) = delete;
     FillSensor& operator=(const FillSensor&) = delete;
     FillSensor(FillSensor&&) = delete;
     FillSensor& operator=(FillSensor&&) = delete;
 
-    // Listeners must be added before start(); accepts up to two.
-    // Threshold is at least 1, in whole percent.
+    // Must be called before start() when restoring state from SPI NOR Flash.
+    void restore_state(std::uint8_t fill_percent,
+                       std::uint8_t full_threshold_percent,
+                       std::uint32_t collection_count);
+
     bool add_fill_level_listener(IFillLevelListener& listener, std::uint8_t threshold);
+    bool add_state_listener(IBinStateListener& listener);
     bool start();
 
+    TaskHandle_t task_handle() const noexcept { return task_handle_; }
+    BinActuatorState snapshot() const;
+
     void on_button_event(const ButtonEvent& event) override;
-    // Resets fill level to 0 % and unlocks the lid (safe to call from any task).
+    // Thread-safe commands (safe from any task).
     void empty();
+    void set_lock_mode(LidLockMode mode);
+    void set_full_threshold(std::uint8_t threshold_percent);
+    void set_fire_lock(bool active);
 
 private:
-    static constexpr std::size_t max_listeners = 2U;
+    static constexpr std::size_t max_listeners = 3U;
+    static constexpr std::size_t max_state_listeners = 3U;
 
-    enum class Command : std::uint8_t {
+    enum class CommandType : std::uint8_t {
         INCREASE,
         DECREASE,
         EMPTY,
+        SET_LOCK_MODE,
+        SET_THRESHOLD,
+        SET_FIRE_LOCK,
+    };
+
+    struct Command {
+        CommandType type;
+        std::uint8_t param;
     };
 
     struct Subscription {
@@ -69,16 +115,18 @@ private:
     bool initialize_pca9685();
     void set_pwm_channel(std::uint8_t channel, std::uint16_t on_tick, std::uint16_t off_tick);
     void set_pwm_led(std::uint8_t channel, bool on);
-    void update_outputs(std::uint8_t fill_percent);
-    void report(std::uint8_t fill_percent);
+    void update_outputs();
+    void report();
     void run();
 
-    std::uint8_t full_threshold_percent_;
-    std::uint8_t fill_percent_ = 20U;
+    I2c1Bus& i2c_bus_;
+    BinActuatorState state_{};
     std::array<Subscription, max_listeners> subscriptions_{};
     std::size_t subscription_count_ = 0U;
+    std::array<IBinStateListener*, max_state_listeners> state_listeners_{};
+    std::size_t state_listener_count_ = 0U;
     QueueHandle_t commands_ = nullptr;
-    bool pca9685_ready_ = false;
+    TaskHandle_t task_handle_ = nullptr;
     bool started_ = false;
 };
 

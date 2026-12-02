@@ -70,9 +70,9 @@ void FillLevelPublisher::run()
     (void)xQueueReceive(changes_, &fill_percent, portMAX_DELAY);
 
     for (;;) {
-        (void)xQueueReceive(changes_, &fill_percent, 0U);
         const bool sent = client_.publish(topic_.data(), make_payload(fill_percent).data());
-        vTaskDelay(sent ? heartbeat_period : retry_period);
+        // Wake immediately on button press / remote empty, or send 10 s heartbeat.
+        (void)xQueueReceive(changes_, &fill_percent, sent ? heartbeat_period : retry_period);
     }
 }
 

@@ -61,10 +61,11 @@ public:
     // Sends a QoS 0 message and blocks until the agent has handled it.
     // Fails without blocking while disconnected from the broker.
     bool publish(const char* topic, const char* payload);
+    bool is_connected() const noexcept { return connected_.load(); }
 
 private:
-    static constexpr std::size_t max_listeners = 2U;
-    static constexpr std::size_t max_subscriptions = 2U;
+    static constexpr std::size_t max_listeners = 4U;
+    static constexpr std::size_t max_subscriptions = 4U;
 
     struct Subscription {
         const char* topic;
@@ -86,7 +87,7 @@ private:
     const char* client_id_;
     NetworkContext network_{};
     MQTTAgentContext_t agent_{};
-    std::array<std::uint8_t, 512> network_buffer_{};
+    std::array<std::uint8_t, 1024> network_buffer_{};
     EventGroupHandle_t link_events_ = nullptr;
     std::atomic<bool> link_up_{false};
     std::atomic<bool> connected_{false};

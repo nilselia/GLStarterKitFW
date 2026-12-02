@@ -1,14 +1,17 @@
 #pragma once
 
 #define HAL_MODULE_ENABLED
+#define HAL_ADC_MODULE_ENABLED
 #define HAL_CORTEX_MODULE_ENABLED
 #define HAL_DMA_MODULE_ENABLED
 #define HAL_ETH_MODULE_ENABLED
 #define HAL_FLASH_MODULE_ENABLED
 #define HAL_GPIO_MODULE_ENABLED
 #define HAL_I2C_MODULE_ENABLED
+#define HAL_IWDG_MODULE_ENABLED
 #define HAL_PWR_MODULE_ENABLED
 #define HAL_RCC_MODULE_ENABLED
+#define HAL_SPI_MODULE_ENABLED
 #define HAL_UART_MODULE_ENABLED
 
 #define HSE_VALUE 8000000U
@@ -35,8 +38,11 @@
 #include "stm32f4xx_hal_pwr.h"
 #include "stm32f4xx_hal_flash.h"
 #include "stm32f4xx_hal_cortex.h"
+#include "stm32f4xx_hal_adc.h"
 #include "stm32f4xx_hal_eth.h"
 #include "stm32f4xx_hal_i2c.h"
+#include "stm32f4xx_hal_iwdg.h"
+#include "stm32f4xx_hal_spi.h"
 #include "stm32f4xx_hal_uart.h"
 
 #define assert_param(expression) ((void)0U)

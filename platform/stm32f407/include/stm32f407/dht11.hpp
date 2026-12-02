@@ -49,7 +49,7 @@ public:
     std::optional<std::int16_t> temperature() const;
 
 private:
-    static constexpr std::size_t max_listeners = 2U;
+    static constexpr std::size_t max_listeners = 4U;
 
     struct HumiditySubscription {
         IHumidityListener* listener;

@@ -10,14 +10,18 @@ target_compile_definitions(stm32f4_cmsis INTERFACE
 
 add_library(stm32f4_hal STATIC
     stm32f4xx-hal-driver/Src/stm32f4xx_hal.c
+    stm32f4xx-hal-driver/Src/stm32f4xx_hal_adc.c
+    stm32f4xx-hal-driver/Src/stm32f4xx_hal_adc_ex.c
     stm32f4xx-hal-driver/Src/stm32f4xx_hal_cortex.c
     stm32f4xx-hal-driver/Src/stm32f4xx_hal_dma.c
     stm32f4xx-hal-driver/Src/stm32f4xx_hal_eth.c
     stm32f4xx-hal-driver/Src/stm32f4xx_hal_gpio.c
     stm32f4xx-hal-driver/Src/stm32f4xx_hal_i2c.c
+    stm32f4xx-hal-driver/Src/stm32f4xx_hal_iwdg.c
     stm32f4xx-hal-driver/Src/stm32f4xx_hal_pwr.c
     stm32f4xx-hal-driver/Src/stm32f4xx_hal_pwr_ex.c
     stm32f4xx-hal-driver/Src/stm32f4xx_hal_rcc.c
+    stm32f4xx-hal-driver/Src/stm32f4xx_hal_spi.c
     stm32f4xx-hal-driver/Src/stm32f4xx_hal_uart.c
 )
 target_include_directories(stm32f4_hal PUBLIC ${PROJECT_SOURCE_DIR}/config)

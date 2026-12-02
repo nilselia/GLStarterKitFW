@@ -6,6 +6,8 @@
 #include <optional>
 
 #include "ethernet.hpp"
+#include "health_monitor.hpp"
+#include "motion_monitor.hpp"
 #include "mqtt_client.hpp"
 #include "stm32f407/dht11.hpp"
 #include "stm32f407/fill_sensor.hpp"
@@ -25,7 +27,10 @@ namespace ui {
 class Ui final : public stm32f407::IHumidityListener,
                  public stm32f407::ITemperatureListener,
                  public stm32f407::IFillLevelListener,
+                 public stm32f407::IBinStateListener,
                  public stm32f407::IButtonListener,
+                 public smartbin::IMotionListener,
+                 public smartbin::IHealthListener,
                  public network::ILinkStateClient,
                  public network::IBrokerConnectionListener {
 public:
@@ -38,10 +43,14 @@ public:
 
     // Must run before any of the UI's sources start.
     bool start();
+    TaskHandle_t task_handle() const noexcept { return task_; }
 
     void on_humidity_changed(std::uint8_t humidity) override;
     void on_temperature_changed(std::int16_t temperature) override;
     void on_fill_level_changed(std::uint8_t fill_percent) override;
+    void on_bin_state_changed(const stm32f407::BinActuatorState& bin) override;
+    void on_motion_updated(const smartbin::MotionSnapshot& motion) override;
+    void on_health_updated(const smartbin::HealthSnapshot& health) override;
     void on_button_event(const stm32f407::ButtonEvent& event) override;
     void on_link_state_changed(network::LinkState state) override;
     void on_broker_connection_changed(bool connected) override;
@@ -49,12 +58,16 @@ public:
 private:
     enum class Screen : std::uint8_t {
         NETWORK,
+        FILL_LEVEL,
         TEMPERATURE,
         HUMIDITY,
-        FILL_LEVEL,
+        TILT_MOTION,
+        COMPASS_IMU,
+        BLACKBOX_FLASH,
+        SYSTEM_HEALTH,
     };
 
-    static constexpr std::size_t screen_count = 4U;
+    static constexpr std::size_t screen_count = 8U;
 
     struct State {
         Screen screen = Screen::NETWORK;
@@ -63,6 +76,9 @@ private:
         std::optional<std::int16_t> temperature;
         std::optional<std::uint8_t> humidity;
         std::optional<std::uint8_t> fill_level;
+        stm32f407::BinActuatorState bin{};
+        smartbin::MotionSnapshot motion{};
+        smartbin::HealthSnapshot health{};
     };
 
     using Line = std::array<char, stm32f407::Wh1602::columns>;

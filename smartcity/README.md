@@ -1,144 +1,58 @@
-# Smart City Object Map (MQTT + Simulated GPS + OpenStreetMap)
+# Smart City Connected Waste Bin Pro (STM32F407 + FreeRTOS + OpenStreetMap)
 
-This module extends the STM32F407 Starter Kit project with a Smart City application that tracks a city object's simulated GPS location over MQTT and displays it on an OpenStreetMap-based map.
+This module extends the STM32F407 Discovery + GlobalLogic Starter Kit firmware into a full **Smart City Waste Operations Platform** combining 9-DoF motion sensing, non-volatile SPI Flash black-box forensics with STM32 Hardware CRC-32 verification, dual-sensor fire safety interlocks, hardware watchdog supervision, and a multi-bin OpenStreetMap Operations Center with TSP route optimization.
 
-## 1. Object Definition & MQTT Specification
+## Documentation Index
 
-Default object (stored in `object_spec.json`):
+- **[System Architecture & FreeRTOS Task Design](docs/architecture.md)** — task table, priorities, queues, memory budget, I2C1/SPI1 bus arbitration, and fault tolerance
+- **[Hardware & Wiring Guide](docs/hardware_guide.md)** — schematic-verified STM32F407 + Starter Kit Rev 1.1 pinout (`PCA9685`, `LSM9DS1`, `SST25VF016B`, `24AA02E48`, `DHT11`, `LM335Z`, `WH1602`, buttons, LEDs)
+- **[MQTT Protocol & Telemetry Schema](docs/mqtt_protocol.md)** — all uplink/downlink topics, JSON formats, `hw_mask` bits, and remote commands
 
-| Field | Value |
-|---|---|
-| `id` | `bin-001` |
-| `type` | `waste_bin` |
-| `name` | `Chalmers Trash Can` |
+## Quick Start
 
-### Topic
+### 1. Build the STM32F407 Firmware
 
-```text
-smartcity/objects/<object-id>/location
+```sh
+cmake --preset debug
+cmake --build --preset debug
 ```
 
-Default topic: `smartcity/objects/bin-001/location`
+Outputs `build/debug/embedded_workshop.{elf,hex,bin,map}` with zero compiler warnings.
 
-### Payload (JSON)
+### 2. Open the Smart City Waste Operations Center
 
-```json
-{"id":"bin-001","type":"waste_bin","name":"Chalmers Trash Can","latitude":57.68947,"longitude":11.97393}
-```
-
-Required fields:
-- `id` (non-empty string)
-- `type` (non-empty string)
-- `name` (non-empty string)
-- `latitude` (finite number in `[-90, 90]`)
-- `longitude` (finite number in `[-180, 180]`)
-
-## 2. Broker Configuration
-
-By default, both the STM32F407 firmware (`include/settings.hpp`) and this Smart City app use the public Mosquitto test broker:
-
-- **MQTT over TCP** (STM32 firmware & `gps_publisher.py`): `test.mosquitto.org:1883`
-- **MQTT over WebSockets** (browser map app): `wss://test.mosquitto.org:8081`
-
-> **Note:** `test.mosquitto.org` is a public broker—do not publish sensitive data. If the public broker is unreachable, you can run a local Mosquitto broker with TCP `1883` and WebSockets `9001` enabled, then pass `--broker 127.0.0.1` to `gps_publisher.py` and enter `ws://127.0.0.1:9001` in the map UI.
-
-## 3. Running the OpenStreetMap View
-
-Open `smartcity/map/index.html` directly in any modern browser, or serve the folder locally:
+Open `smartcity/map/index.html` directly in any browser (works on both `file://` and `http://`), or serve locally:
 
 ```sh
 python3 -m http.server 8000 --directory smartcity/map
-# Then open http://localhost:8000
+# Open http://localhost:8000
 ```
 
-The map renders OpenStreetMap data via **OpenFreeMap** (no API key required, works on both `file://` and `http://localhost`).
+Features:
+- **Zero-config Device Discovery**: Leave **STM32 Device ID** blank to auto-detect your board's 24-char hex ID as soon as it publishes, or enter it explicitly.
+- **One-Click Fleet Demo**: Click **Fleet Demo** to explore 5 Chalmers campus bins, live TSP route optimization, 3.0 s Black-Box impact waveform forensics, and remote controls even without hardware connected (live STM32 MQTT data always overrides demo data).
+- **One-Click Route Optimization**: Click **Optimize Route** to draw the Nearest-Neighbor + 2-Opt TSP tour connecting only bins needing service (`fill >= threshold` or active safety alert) and display distance & CO₂ saved.
 
-1. Confirm **Broker WS URL** (`wss://test.mosquitto.org:8081`) and **Object ID** (`bin-001`).
-2. *(Optional)* Enter your STM32F407 board's 24-character hex **Device ID** to overlay live temperature, humidity, and green LED telemetry (`SBC/<Device ID>/#`) inside the map marker popup.
-3. Click **Connect**. Until a valid location arrives, the banner displays a waiting message and no marker is placed.
-
-## 4. Running the Simulated GPS Publisher
-
-`smartcity/gps_publisher.py` uses only the Python 3 standard library (no `pip install` needed).
-
-### Publish a single location
+### 3. Simulated GPS & Multi-Bin Fleet Tools (Python 3 stdlib-only)
 
 ```sh
-python3 smartcity/gps_publisher.py --lat 52.5200 --lon 13.4050
-```
-
-### Move the marker to a new location
-
-```sh
-python3 smartcity/gps_publisher.py --lat 52.5245 --lon 13.4105
-```
-
-### Stream simulated GPS waypoints
-
-```sh
-python3 smartcity/gps_publisher.py --simulate --interval 2
-```
-
-### Feed coordinates from FakeGPS (NMEA `$GPGGA`/`$GPRMC` or `lat,lon` lines)
-
-```sh
+# Publish a single bin location or stream NMEA / FakeGPS waypoints
+python3 smartcity/gps_publisher.py --lat 57.68947 --lon 11.97393
 python3 smartcity/gps_publisher.py --nmea smartcity/sample_fakegps.nmea --interval 1
-# or pipe directly from stdin:
-echo "57.6897,11.9742" | python3 smartcity/gps_publisher.py --stdin
-```
 
-### Publish directly with `mosquitto_pub` (alternative)
-
-```sh
-mosquitto_pub -h test.mosquitto.org -p 1883 \
-  -t "smartcity/objects/bin-001/location" \
-  -m '{"id":"bin-001","type":"waste_bin","name":"Central Park Bin","latitude":52.5200,"longitude":13.4050}'
-```
-
-## 5. Testing Invalid Payloads & Acceptance Criteria
-
-Run the built-in invalid-payload tests while watching the map:
-
-```sh
+# Publish invalid payloads to verify strict map rejection & error banner
 python3 smartcity/gps_publisher.py --invalid missing_coords
 python3 smartcity/gps_publisher.py --invalid out_of_range
 python3 smartcity/gps_publisher.py --invalid bad_json
 python3 smartcity/gps_publisher.py --invalid non_numeric
+
+# Simulate a 5-bin Chalmers campus fleet (optionally including a virtual STM32 board)
+python3 smartcity/fleet_simulator.py --virtual-board --cycles 5 --interval 4
 ```
 
-Expected results:
-1. Before any message arrives, the banner states that no location data has been received yet, and no marker is shown.
-2. Publishing valid coordinates places the marker at that exact location with a popup identifying `Central Park Bin` (`bin-001`, `waste_bin`).
-3. Publishing new valid coordinates moves the marker and pans the map.
-4. Publishing any invalid payload displays a red error banner explaining why it was rejected and never places or moves a misleading marker.
-5. Automated unit tests can be run locally without hardware:
+### 4. Automated Unit Tests
 
 ```sh
-python3 -m unittest discover -s smartcity -p "test_*.py"
-node --test smartcity/map/validator.test.mjs
+python3 -m unittest discover -s smartcity -p "test_*.py" -v
+node --test smartcity/map/validator.test.mjs smartcity/map/analytics.test.mjs
 ```
-
-## 6. STM32F407 Hardware Expansion (Green Board PWM Header: LEDs + SG90 Lid Servo)
-
-The firmware includes a Smart Waste Bin controller (`FillSensor` + `FillLevelPublisher`) that uses the green Starter Kit board's full-height **16-channel `PWM` header** (`PCA9685PW` on `I2C1` `0x40`, enabled via `PB7` LOW). Every pin on the `PWM` row has a built-in **220 Ohm** series resistor, so Elegoo LEDs and an SG90 micro servo plug in directly using Female Dupont wires.
-
-### Wiring (Green Board 3-Row `PWM` / `+5VO` / `GND` Header)
-
-| Elegoo Component | Wire / Leg | Green Board Header Pin |
-|---|---|---|
-| **Green LED** (OK, `< 80%`) | Long leg (`+`) / Short leg (`-`) | `PWM` ch 0 (pin 1) / `GND` (pin 1) |
-| **Red LED** (FULL, `>= 80%`) | Long leg (`+`) / Short leg (`-`) | `PWM` ch 1 (pin 2) / `GND` (pin 2) |
-| **SG90 Micro Servo** (Lid Lock) | Orange (signal) / Red (`5V`) / Brown (`GND`) | `PWM` ch 2 (pin 3) / `+5VO` (pin 3) / `GND` (pin 3) |
-
-The onboard Discovery red LED (`LD5` on `PD14`) also turns on when the bin is `>= 80%` full.
-
-### Controls, LCD & MQTT Topic
-
-- **`SW5`** increases bin fill level by `+10%`; **`SW4`** decreases it by `-10%` (starts at `20%`).
-- **`SW1` / `SW3`** cycles the WH1602 LCD to the **`Bin Fill %`** screen (`<percent> OK` or `<percent> FULL`).
-- At `>= 80%`: Green LED turns OFF, Red LED + onboard `LD5` turn ON, and the SG90 servo rotates to `90 deg` (lid locked).
-- Publishes whole-percent fill level to `SBC/<Device ID>/fill_level` over MQTT.
-- Subscribes to `smartcity/objects/bin-001/command` over MQTT: clicking **Empty & Unlock Bin** in the map UI (or publishing `{"action":"empty"}` / `empty` / `unlock`) remotely resets the bin to `0%`, turns the green LED back ON, unlocks the SG90 lid servo (`0 deg`), updates the LCD, and publishes `0` back to the map.
-- Automatically publishes its own simulated GPS location to `smartcity/objects/bin-001/location` every 10 seconds (`LocationPublisher`), so the marker appears on OpenStreetMap without running a separate Python script (you can still use `gps_publisher.py` to test moving the bin or invalid payloads).
-- Enter your board's 24-char hex **Device ID** in the map UI to see the live fill level and color-coded marker (green = OK, red = FULL).
-

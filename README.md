@@ -1,7 +1,18 @@
-# Embedded workshop
+# Smart City Connected Waste Bin Pro (STM32F407 + GlobalLogic Starter Kit)
 
-Minimal CMake/FreeRTOS firmware for the STM32F407 Discovery board
-(STM32F407VGT6).
+Fault-tolerant FreeRTOS firmware and OpenStreetMap Operations Center for the STM32F407 Discovery board (`STM32F407VGT6`) and GlobalLogic Starter Kit (Rev 1.1).
+
+## Smart City Challenge Highlights
+
+- **Full Onboard Hardware Integration** (`smartcity/docs/hardware_guide.md`):
+  - Shared mutex-protected **`I2C1` bus** with 9-clock SDA stuck-bus recovery driving **`PCA9685PW`** (external Green/Red LEDs + SG90 lid-lock servo), **`LSM9DS1`** 9-DoF IMU (50 Hz Accel/Gyro + 10 Hz Mag for tilt, compass heading, tip-over & 2.2 g vandalism shock detection), and **`24AA02E48T`** factory EUI-48 MAC EEPROM.
+  - **`SST25VF016B`** 16-Mbit SPI NOR Flash (with `PE3` held HIGH to tri-state Discovery's `LIS3DSH` cleanly alongside RMII Ethernet): Sector 0 persists bin state & thresholds across reboots; Sectors 1–8 store rotating 3.0 s Black-Box impact waveforms verified by **STM32 Hardware `CRC-32`**.
+  - **Dual-Sensor Fire Safety**: `DHT11` + onboard **`LM335Z`** (`PB1` / `ADC1_IN9`, `VREFINT`-calibrated `VDDA`) automatically lock the lid servo at ≥ 50 °C to starve oxygen.
+  - **Hardware Watchdog & Diagnostics**: 10 s STM32 **`IWDG`** supervised by `HealthMonitor` task-freshness checks, `RCC->CSR` reset-cause forensics, live stack watermarks, free heap, and an 8-screen `WH1602` LCD UI (`SW1`/`SW3`).
+- **Smart City Waste Operations Center** (`smartcity/map/index.html`, `smartcity/README.md`):
+  - OpenStreetMap (Leaflet + OpenFreeMap vector tiles, zero API keys, works on `file://` and `http://`)
+  - Multi-bin fleet tracking with strict JSON validation, **Nearest-Neighbor + 2-Opt TSP Collection Route Optimizer** (distance & CO₂ saved), predictive Time-to-Full ETA, 3.0 s Black-Box waveform forensics viewer with Hardware CRC-32 badge, and full bidirectional remote controls.
+  - Full architecture & protocol docs in [`smartcity/docs/`](smartcity/docs/architecture.md).
 
 ## Prerequisites
 
